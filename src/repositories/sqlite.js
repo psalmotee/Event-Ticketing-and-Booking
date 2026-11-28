@@ -43,6 +43,17 @@ function bookingFromRow(row) {
   };
 }
 
+function userFromRow(row) {
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    passwordHash: row.password_hash,
+  };
+}
+
 export class SQLiteRepository {
   #database;
   #store = {
@@ -57,6 +68,36 @@ export class SQLiteRepository {
 
   get atomicReservations() {
     return true;
+  }
+
+  async getUserByEmail(email) {
+    const row = this.#database
+      .prepare("SELECT id, name, email, role, password_hash FROM users WHERE email = ?")
+      .get(email);
+    return userFromRow(row);
+  }
+
+  async getUserById(id) {
+    const row = this.#database
+      .prepare("SELECT id, name, email, role, password_hash FROM users WHERE id = ?")
+      .get(id);
+    return userFromRow(row);
+  }
+
+  async createUser(user) {
+    const result = this.#database
+      .prepare(
+        `INSERT INTO users (id, name, email, password_hash, role)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(email) DO NOTHING`,
+      )
+      .run(user.id, user.name, user.email, user.passwordHash, user.role);
+    if (result.changes !== 1) {
+      const error = new Error("Email is already registered");
+      error.code = "EMAIL_TAKEN";
+      throw error;
+    }
+    return user;
   }
 
   #loadStore() {

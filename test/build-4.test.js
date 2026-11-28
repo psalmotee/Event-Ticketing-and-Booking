@@ -4,7 +4,9 @@ import { request } from "node:http";
 import { startServer } from "../src/server.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 
-function call(port, path, { method = "GET", body, user } = {}) {
+process.env.JWT_SECRET ??= "build-7-test-secret";
+
+function call(port, path, { method = "GET", body, token } = {}) {
   return new Promise((resolve, reject) => {
     const requestHandle = request(
       {
@@ -13,7 +15,7 @@ function call(port, path, { method = "GET", body, user } = {}) {
         method,
         headers: {
           ...(body === undefined ? {} : { "content-type": "application/json" }),
-          ...(user === undefined ? {} : { "x-user-id": user }),
+          ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
         },
       },
       (response) => {
@@ -50,8 +52,17 @@ async function withServer(action) {
 
 test("Build 4 API creates, publishes, searches, books, declines, pays and cancels", async () => {
   await withServer(async (port) => {
+    const organizer = await call(port, "/api/auth/signup", {
+      method: "POST",
+      body: { email: "organizer@example.test", password: "passphrase-1", role: "organizer" },
+    });
+    const attendee = await call(port, "/api/auth/signup", {
+      method: "POST",
+      body: { email: "attendee@example.test", password: "passphrase-2" },
+    });
     const created = await call(port, "/api/events", {
       method: "POST",
+      token: organizer.body.token,
       body: {
         title: "API Event",
         city: "Lagos",
@@ -64,18 +75,20 @@ test("Build 4 API creates, publishes, searches, books, declines, pays and cancel
 
     const tier = await call(port, `/api/events/${eventId}/tiers`, {
       method: "POST",
+      token: organizer.body.token,
       body: { name: "General", priceCents: 500, capacity: 2 },
     });
     assert.equal(tier.status, 201);
     const published = await call(port, `/api/events/${eventId}/publish`, {
       method: "POST",
+      token: organizer.body.token,
     });
     assert.equal(published.status, 200);
     assert.equal((await call(port, "/api/events?city=lagos")).body.length, 1);
 
     const booking = await call(port, "/api/bookings", {
       method: "POST",
-      user: "user-1",
+      token: attendee.body.token,
       body: { eventId, tierId: tier.body.id, quantity: 1 },
     });
     assert.equal(booking.status, 201);
@@ -83,7 +96,7 @@ test("Build 4 API creates, publishes, searches, books, declines, pays and cancel
 
     const declined = await call(port, `/api/bookings/${reference}/pay`, {
       method: "POST",
-      user: "user-1",
+      token: attendee.body.token,
       body: { decline: true },
     });
     assert.equal(declined.status, 402);
@@ -91,13 +104,13 @@ test("Build 4 API creates, publishes, searches, books, declines, pays and cancel
 
     const paid = await call(port, `/api/bookings/${reference}/pay`, {
       method: "POST",
-      user: "user-1",
+      token: attendee.body.token,
       body: {},
     });
     assert.equal(paid.body.status, "paid");
     const unauthorized = await call(port, `/api/bookings/${reference}/pay`, {
       method: "POST",
-      user: "other",
+      token: organizer.body.token,
       body: {},
     });
     assert.equal(unauthorized.body.error.code, "FORBIDDEN");

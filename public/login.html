@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in | Ticketing</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index.html"><span class="brand-mark" aria-hidden="true">T</span><span>Ticketing</span></a>
+      <nav class="main-nav" aria-label="Main navigation">
+        <a href="/index.html">Discover</a>
+        <a href="/tickets.html">My tickets</a>
+        <a href="/organizer.html">Organizer</a>
+      </nav>
+      <a class="header-action" href="/index.html">Browse events</a>
+    </header>
+    <main id="app" class="page-shell account-page">
+      <p class="eyebrow">Your account</p>
+      <h1>Welcome to Ticketing</h1>
+      <p id="page-message" class="form-message" role="status" aria-live="polite"></p>
+      <div class="account-grid">
+        <section class="form-panel">
+          <h2>Log in</h2>
+          <form id="login-form">
+            <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
+            <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required /></label>
+            <button class="button" type="submit">Log in</button>
+            <p class="form-message" data-error="login" role="alert"></p>
+          </form>
+        </section>
+        <section class="form-panel">
+          <h2>Create an account</h2>
+          <form id="signup-form">
+            <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
+            <label class="field"><span>Password (at least 8 characters)</span><input name="password" type="password" minlength="8" autocomplete="new-password" required /></label>
+            <label class="field"><span>Account role</span>
+              <select name="role" required>
+                <option value="attendee">Attendee</option>
+                <option value="organizer">Organizer</option>
+                <option value="staff">Staff</option>
+              </select>
+            </label>
+            <button class="button" type="submit">Sign up</button>
+            <p class="form-message" data-error="signup" role="alert"></p>
+          </form>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/js/pages/login.js"></script>
+  </body>
+</html>

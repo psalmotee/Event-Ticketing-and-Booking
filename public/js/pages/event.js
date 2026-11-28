@@ -1,4 +1,5 @@
 import { createBooking, getEvent, pay } from "../api.js";
+import { getToken } from "../session.js";
 import { el, formatPrice } from "../ui.js";
 
 const app = document.querySelector("#app");
@@ -32,6 +33,10 @@ function tierCard(event, tier) {
   );
 
   buy.addEventListener("click", async () => {
+    if (!getToken()) {
+      location.assign(`/login.html?next=${encodeURIComponent(`/event.html?id=${event.id}`)}`);
+      return;
+    }
     const selectedQuantity = Number(quantity.value);
     if (
       !Number.isInteger(selectedQuantity) ||
@@ -102,7 +107,6 @@ function tierCard(event, tier) {
 
 function renderCheckout(event, tier, booking) {
   const checkout = document.querySelector("#checkout");
-  const countdown = el("p", { className: "countdown", "aria-live": "polite" });
   const paymentForm = el("form", { className: "payment-form" });
   const cardName = el("input", {
     id: "card-name",
@@ -164,29 +168,12 @@ function renderCheckout(event, tier, booking) {
     }
   });
 
-  function updateCountdown() {
-    const remaining = Math.max(0, booking.holdExpiresAt - Date.now());
-    const minutes = Math.floor(remaining / 60000);
-    const seconds = Math.floor((remaining % 60000) / 1000);
-    countdown.textContent = `Seats held for ${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-    if (remaining === 0) {
-      clearInterval(timer);
-      paymentForm.querySelectorAll("button, input").forEach((control) => {
-        control.disabled = true;
-      });
-      countdown.textContent = "Your seat hold has expired.";
-    }
-  }
-  let timer;
-  updateCountdown();
-  timer = setInterval(updateCountdown, 1000);
-
   checkout.replaceChildren(
     el("h2", { textContent: "Checkout" }),
     el("p", {
       textContent: `${booking.quantity} × ${tier.name} — ${formatPrice(booking.amountCents)}`,
     }),
-    countdown,
+    el("p", { className: "muted", textContent: "Your booking is pending until payment is confirmed." }),
     paymentForm,
     error,
   );
@@ -228,7 +215,7 @@ async function init() {
           el("section", { className: "about-event" }, [
             el("p", { className: "eyebrow", textContent: "About this event" }),
             el("h2", { textContent: "What to expect" }),
-            el("p", { textContent: event.description }),
+            el("p", { textContent: event.description ?? "Event details coming soon." }),
           ]),
           el("section", { className: "tiers" }, [
             el("div", { className: "section-heading" }, [
