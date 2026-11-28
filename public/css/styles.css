@@ -490,6 +490,35 @@ input:focus, select:focus {
   text-align: center;
 }
 
+.account-page > h1,
+.page-shell > h1 { margin: 0 0 22px; font-size: clamp(2rem, 5vw, 3.2rem); letter-spacing: -0.05em; }
+.account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 22px 0; }
+.form-panel,
+.booking-card {
+  display: grid;
+  gap: 14px;
+  padding: 22px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.form-panel h2,
+.booking-card h2,
+.organizer-events h2 { margin: 0; font-size: 1.25rem; }
+.form-panel form { display: grid; gap: 14px; }
+.form-panel input,
+.form-panel select { background: #fafafe; border-color: var(--line); }
+.form-panel .button { width: fit-content; }
+.form-message { min-height: 1.2em; margin: 8px 0; color: var(--muted); }
+.success-message { color: var(--success); font-weight: 800; }
+.booking-card { grid-template-columns: 1fr auto; align-items: center; margin: 14px 0; }
+.booking-card .eyebrow { margin-bottom: 5px; }
+.booking-card .muted { margin-bottom: 0; }
+.button--secondary { color: var(--ink); background: #efedf8; }
+.button--secondary:hover:not(:disabled) { color: white; }
+.organizer-events { margin-top: 30px; }
+.organizer-events > div { margin-top: 12px; }
+
 /* Event detail */
 .event-page { margin-top: 18px; }
 .back-link {
@@ -685,6 +714,9 @@ input:focus, select:focus {
   .event-layout { grid-template-columns: 1fr; }
   .checkout { position: static; }
   .event-hero { grid-template-columns: 1fr; }
+  .account-grid { grid-template-columns: 1fr; }
+  .booking-card { align-items: start; grid-template-columns: 1fr; }
+  .booking-card .button { width: fit-content; }
   .event-hero__visual { min-height: 190px; }
   .event-hero__content { padding: 28px; }
   .event-hero h1 { font-size: clamp(2.2rem, 11vw, 3.5rem); }

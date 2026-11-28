@@ -8,9 +8,18 @@ import { DomainError } from "../domain/errors.js";
 
 function requireUser(userId) {
   if (typeof userId !== "string" || userId.trim() === "") {
-    throw new DomainError("VALIDATION", "x-user-id header is required");
+    throw new DomainError("UNAUTHENTICATED", "A valid bearer token is required");
   }
   return userId.trim();
+}
+
+async function ownedBooking(repository, userId, reference) {
+  const owner = requireUser(userId);
+  const booking = await repository.getBooking(reference);
+  if (!booking || booking.userId !== owner) {
+    throw new DomainError("NOT_FOUND", "Booking not found");
+  }
+  return booking;
 }
 
 export async function createBookingService(repository, userId, details) {
@@ -43,11 +52,7 @@ export async function payBookingService(
   paymentRequest,
 ) {
   const owner = requireUser(userId);
-  const booking = await repository.getBooking(reference);
-  if (!booking)
-    throw new DomainError("NOT_FOUND", `Booking not found: ${reference}`);
-  if (booking.userId !== owner)
-    throw new DomainError("FORBIDDEN", "Booking belongs to another user");
+  const booking = await ownedBooking(repository, owner, reference);
   assertTransition(booking.status, "paid");
   const result = await gateway.charge({
     amountCents: booking.amountCents,
@@ -62,14 +67,19 @@ export async function payBookingService(
 
 export async function cancelBookingService(repository, userId, reference) {
   const owner = requireUser(userId);
-  const booking = await repository.getBooking(reference);
-  if (!booking)
-    throw new DomainError("NOT_FOUND", `Booking not found: ${reference}`);
-  if (booking.userId !== owner)
-    throw new DomainError("FORBIDDEN", "Booking belongs to another user");
+  const booking = await ownedBooking(repository, owner, reference);
   assertTransition(booking.status, "cancelled");
   const cancelled = cancelBooking(repository.domainStore, reference);
   cancelled.status = "cancelled";
   await repository.saveBooking(cancelled);
   return cancelled;
+}
+
+export async function getBookingService(repository, userId, reference) {
+  return ownedBooking(repository, userId, reference);
+}
+
+export async function listBookingsService(repository, userId) {
+  const owner = requireUser(userId);
+  return (await repository.listBookings()).filter((booking) => booking.userId === owner);
 }

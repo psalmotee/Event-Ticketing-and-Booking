@@ -13,9 +13,13 @@ import {
 import {
   cancelBookingService,
   createBookingService,
+  getBookingService,
+  listBookingsService,
   payBookingService,
 } from '../services/bookingService.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
+import { registerAuthRoutes } from '../routes/auth.js';
+import { requireRole, requireUser } from './guards.js';
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -43,6 +47,8 @@ function errorStatus(code) {
   if (code === 'VALIDATION' || code === 'BAD_JSON') return 400;
   if (code === 'NOT_FOUND') return 404;
   if (code === 'FORBIDDEN') return 403;
+  if (['UNAUTHENTICATED', 'INVALID_CREDENTIALS'].includes(code)) return 401;
+  if (code === 'EMAIL_TAKEN') return 409;
   if (code === 'PAYMENT_DECLINED') return 402;
   if (['SOLD_OUT', 'INVALID_STATE', 'INVALID_TRANSITION', 'ALREADY_CANCELLED'].includes(code)) {
     return 409;
@@ -58,16 +64,19 @@ function eventResponse(event) {
 }
 
 function registerApiRoutes(router, repository, paymentGateway) {
-  router.add('POST', '/api/events', async (_request, response, _params, body) => {
-    const event = await createEventService(repository, body);
+  router.add('POST', '/api/events', async (request, response, _params, body) => {
+    const user = requireRole(requireUser(request), 'organizer');
+    const event = await createEventService(repository, body, user.id);
     sendJson(response, 201, eventResponse(event));
   });
-  router.add('POST', '/api/events/:id/tiers', async (_request, response, params, body) => {
-    const tier = await addTierService(repository, params.id, body);
+  router.add('POST', '/api/events/:id/tiers', async (request, response, params, body) => {
+    const user = requireRole(requireUser(request), 'organizer');
+    const tier = await addTierService(repository, params.id, body, user.id);
     sendJson(response, 201, tier);
   });
-  router.add('POST', '/api/events/:id/publish', async (_request, response, params) => {
-    const event = await publishEventService(repository, params.id);
+  router.add('POST', '/api/events/:id/publish', async (request, response, params) => {
+    const user = requireRole(requireUser(request), 'organizer');
+    const event = await publishEventService(repository, params.id, user.id);
     sendJson(response, 200, eventResponse(event));
   });
   router.get('/api/events', async (request, response) => {
@@ -89,24 +98,42 @@ function registerApiRoutes(router, repository, paymentGateway) {
     );
     sendJson(response, 200, events);
   });
+  router.get('/api/organizer/events', async (request, response) => {
+    const user = requireRole(requireUser(request), 'organizer');
+    const events = (await repository.listEvents())
+      .filter((event) => event.organizerId === user.id)
+      .map(eventResponse);
+    sendJson(response, 200, events);
+  });
   router.add('POST', '/api/bookings', async (request, response, _params, body) => {
-    const booking = await createBookingService(repository, request.headers['x-user-id'], body);
+    const user = requireRole(requireUser(request), 'attendee');
+    const booking = await createBookingService(repository, user.id, body);
     sendJson(response, 201, booking);
   });
+  router.get('/api/bookings', async (request, response) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    sendJson(response, 200, await listBookingsService(repository, user.id));
+  });
+  router.get('/api/bookings/:reference', async (request, response, params) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    sendJson(response, 200, await getBookingService(repository, user.id, params.reference));
+  });
   router.add('POST', '/api/bookings/:reference/pay', async (request, response, params, body) => {
+    const user = requireRole(requireUser(request), 'attendee');
     const booking = await payBookingService(
       repository,
       paymentGateway,
-      request.headers['x-user-id'],
+      user.id,
       params.reference,
       body,
     );
     sendJson(response, 200, booking);
   });
   router.add('POST', '/api/bookings/:reference/cancel', async (request, response, params) => {
+    const user = requireRole(requireUser(request), 'attendee');
     const booking = await cancelBookingService(
       repository,
-      request.headers['x-user-id'],
+      user.id,
       params.reference,
     );
     sendJson(response, 200, booking);
@@ -195,6 +222,7 @@ export function createApp({
   router.get('/health', (_request, response) => {
     sendJson(response, 200, { status: 'ok' });
   });
+  registerAuthRoutes(router, repository);
   registerApiRoutes(router, repository, paymentGateway);
 
   return async function app(request, response) {

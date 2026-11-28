@@ -94,7 +94,7 @@ function renderFilters(events) {
   const sort = el("select", { id: "sort", name: "sort" }, [
     el("option", { value: "date", textContent: "Soonest" }),
     el("option", { value: "price", textContent: "Lowest price" }),
-    el("option", { value: "title", textContent: "Title A-Z" }),
+    el("option", { value: "availability", textContent: "Most tickets available" }),
   ]);
 
   const controls = el(
@@ -128,6 +128,7 @@ function renderFilters(events) {
     className: "event-grid",
     "aria-live": "polite",
   });
+  const status = el("p", { className: "form-message", role: "status", "aria-live": "polite" });
   async function update() {
     const naira = Number(maxPrice.value);
     const criteria = {
@@ -139,31 +140,41 @@ function renderFilters(events) {
           : Math.round(naira * 100),
       sortBy: sort.value,
     };
-    const filtered = await listEvents(criteria);
-    results.replaceChildren(
-      ...(filtered.length
-        ? filtered.map(eventCard)
-        : [
-            el("p", {
-              className: "empty-state",
-              textContent: "No events match your filters.",
-            }),
-          ]),
-    );
+    status.textContent = "Loading events...";
+    try {
+      const filtered = await listEvents(criteria);
+      status.textContent = "";
+      results.replaceChildren(
+        ...(filtered.length
+          ? filtered.map(eventCard)
+          : [
+              el("p", {
+                className: "empty-state",
+                textContent: "No events match your filters.",
+              }),
+            ]),
+      );
+    } catch (error) {
+      status.textContent = error.message;
+      status.className = "error";
+      results.replaceChildren();
+    }
   }
   for (const control of [search, city, maxPrice, sort]) {
     control.addEventListener(control === search ? "input" : "change", update);
   }
   update();
-  return [controls, results];
+  return [controls, status, results];
 }
 
 async function init() {
   app.className = "page-shell home-page";
-  const events = await listEvents();
-  const [controls, results] = renderFilters(events);
-  app.replaceChildren(
-    el("section", { className: "hero" }, [
+  app.replaceChildren(el("p", { className: "loading", textContent: "Loading events..." }));
+  try {
+    const events = await listEvents();
+    const [controls, status, results] = renderFilters(events);
+    app.replaceChildren(
+      el("section", { className: "hero" }, [
       el("div", {
         className: "hero__glow hero__glow--one",
         "aria-hidden": "true",
@@ -184,10 +195,10 @@ async function init() {
             "Find the best concerts, meetups and experiences happening across Nigeria.",
         }),
       ]),
-    ]),
-    el("section", { id: "events", className: "browse-section" }, [
-      controls,
-      el("div", { className: "results-heading" }, [
+      ]),
+      el("section", { id: "events", className: "browse-section" }, [
+        controls,
+        el("div", { className: "results-heading" }, [
         el("div", {}, [
           el("p", { className: "eyebrow", textContent: "Upcoming" }),
           el("h2", { textContent: "Events near you" }),
@@ -196,10 +207,17 @@ async function init() {
           className: "results-count",
           textContent: `${events.length} experiences`,
         }),
+        ]),
+        status,
+        results,
       ]),
-      results,
-    ]),
-  );
+    );
+  } catch (error) {
+    app.replaceChildren(
+      el("p", { className: "error", role: "alert", textContent: error.message }),
+      el("button", { className: "button", onClick: init }, "Try again"),
+    );
+  }
 }
 
 init();
