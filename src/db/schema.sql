@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   email TEXT UNIQUE,
+  password_hash TEXT,
   role TEXT NOT NULL DEFAULT 'attendee'
     CHECK (role IN ('organizer', 'attendee', 'staff'))
 );
@@ -39,4 +40,14 @@ CREATE TABLE IF NOT EXISTS bookings (
     'pending', 'paid', 'cancelled', 'refunded', 'checked_in', 'CONFIRMED', 'CANCELLED'
   )),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id),
+  tier_id TEXT NOT NULL REFERENCES ticket_tiers(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'WAITING',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tier_id, user_id)
 );
