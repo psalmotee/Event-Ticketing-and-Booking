@@ -1,28 +1,24 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>My tickets | Ticketing</title>
-    <link rel="stylesheet" href="/css/styles.css" />
+    <link rel="stylesheet" href="/css/styles.css">
   </head>
   <body>
     <header class="site-header">
-      <a class="brand" href="/index.html"><span class="brand-mark" aria-hidden="true">T</span><span>Ticketing</span></a>
+      <a class="brand" href="/index.html"><span class="brand-mark">T</span><span>Ticketing</span></a>
       <nav class="main-nav" aria-label="Main navigation">
         <a href="/index.html">Discover</a>
         <a class="main-nav__active" href="/tickets.html">My tickets</a>
-        <a href="/organizer.html">Organizer</a>
       </nav>
-      <a class="header-action" href="/index.html">Browse events</a>
     </header>
-    <main id="app" class="page-shell">
-      <p class="eyebrow">Your bookings</p>
+    <main class="page-shell">
       <h1>My tickets</h1>
-      <section id="tickets" aria-live="polite">
-        <p class="loading">Loading your tickets...</p>
-      </section>
+      <div id="tickets" aria-live="polite">Loading tickets...</div>
     </main>
+    <script src="/js/qr.js"></script>
     <script type="module" src="/js/pages/tickets.js"></script>
   </body>
 </html>
