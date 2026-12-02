@@ -54,6 +54,13 @@ export class MemoryRepository {
     return booking;
   }
 
+  async compareAndSetBookingStatus(reference, fromStatuses, toStatus) {
+    const booking = this.#store.bookingsByReference.get(reference);
+    if (!booking || !fromStatuses.includes(booking.status)) return false;
+    booking.status = toStatus;
+    return true;
+  }
+
   async getBooking(reference) {
     return this.#store.bookingsByReference.get(reference);
   }

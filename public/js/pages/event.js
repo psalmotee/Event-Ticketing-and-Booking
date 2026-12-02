@@ -1,4 +1,4 @@
-import { createBooking, getEvent, pay } from "../api.js";
+import { createBooking, getEvent, pay, joinWaitlist } from "../api.js";
 import { getToken } from "../session.js";
 import { el, formatPrice } from "../ui.js";
 
@@ -27,12 +27,29 @@ function tierCard(event, tier) {
     {
       type: "button",
       className: "button",
-      disabled: soldOut,
+      disabled: false,
     },
-    soldOut ? "Sold out" : "Choose tickets",
+    soldOut ? "Join waitlist" : "Choose tickets",
   );
 
   buy.addEventListener("click", async () => {
+    if (soldOut) {
+      if (!getToken()) {
+        location.assign(`/login.html?next=${encodeURIComponent(`/event.html?id=${event.id}`)}`);
+        return;
+      }
+      buy.disabled = true;
+      try {
+        await joinWaitlist({ eventId: event.id, tierId: tier.id });
+        buy.textContent = "Joined waitlist";
+      } catch (error) {
+        buy.disabled = false;
+        document.querySelector("#checkout-error").replaceChildren(
+          el("p", { className: "error", textContent: error.message }),
+        );
+      }
+      return;
+    }
     if (!getToken()) {
       location.assign(`/login.html?next=${encodeURIComponent(`/event.html?id=${event.id}`)}`);
       return;
