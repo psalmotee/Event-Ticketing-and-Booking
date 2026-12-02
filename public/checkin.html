@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Staff check-in | Ticketing</title>
+    <link rel="stylesheet" href="/css/styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index.html"><span class="brand-mark">T</span><span>Ticketing</span></a>
+      <nav class="main-nav" aria-label="Main navigation"><span>Staff check-in</span></nav>
+    </header>
+    <main class="page-shell">
+      <h1>Ticket check-in</h1>
+      <form id="checkin-form" class="payment-form">
+        <div class="field">
+          <label for="code">Ticket code</label>
+          <textarea id="code" name="code" rows="4" required></textarea>
+        </div>
+        <div class="field">
+          <label for="event-id">Event ID (optional)</label>
+          <input id="event-id" name="eventId" type="text">
+        </div>
+        <button class="button" type="submit">Check in</button>
+      </form>
+      <div id="checkin-result" aria-live="polite"></div>
+    </main>
+    <script type="module" src="/js/pages/checkin.js"></script>
+  </body>
+</html>
