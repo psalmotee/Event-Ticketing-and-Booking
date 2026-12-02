@@ -20,6 +20,13 @@ import {
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { registerAuthRoutes } from '../routes/auth.js';
 import { requireRole, requireUser } from './guards.js';
+import {
+  acceptOfferService,
+  joinWaitlistService,
+} from '../services/waitlistService.js';
+import { getOffers } from '../services/seatService.js';
+import { calculateRefund } from '../domain/refundPolicy.js';
+import { clock } from '../lib/clock.js';
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -50,7 +57,8 @@ function errorStatus(code) {
   if (['UNAUTHENTICATED', 'INVALID_CREDENTIALS'].includes(code)) return 401;
   if (code === 'EMAIL_TAKEN') return 409;
   if (code === 'PAYMENT_DECLINED') return 402;
-  if (['SOLD_OUT', 'INVALID_STATE', 'INVALID_TRANSITION', 'ALREADY_CANCELLED'].includes(code)) {
+  if (['SOLD_OUT', 'INVALID_STATE', 'INVALID_TRANSITION', 'ALREADY_CANCELLED',
+    'NOT_SOLD_OUT', 'ALREADY_ON_WAITLIST', 'OFFER_EXPIRED', 'BOOKING_EXPIRED'].includes(code)) {
     return 409;
   }
   return 500;
@@ -137,6 +145,54 @@ function registerApiRoutes(router, repository, paymentGateway) {
       params.reference,
     );
     sendJson(response, 200, booking);
+  });
+  router.get('/api/bookings/:reference/refund-preview', async (request, response, params) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const booking = await getBookingService(repository, user.id, params.reference);
+    if (booking.status !== 'paid') {
+      sendJson(response, 200, { refundCents: 0 });
+      return;
+    }
+    const event = await repository.getEvent(booking.eventId);
+    const refundCents = calculateRefund({
+      amountCents: booking.amountCents,
+      startsAt: event?.date,
+      now: clock.now(),
+    });
+    sendJson(response, 200, { refundCents });
+  });
+  router.add('POST', '/api/waitlist', async (request, response, _params, body) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const entry = await joinWaitlistService(
+      repository,
+      user.id,
+      body,
+    );
+    sendJson(response, 201, entry);
+  });
+  router.get('/api/waitlist/offers', async (request, response) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const offers = [...getOffers(repository.domainStore).values()]
+      .filter((offer) => offer.userId === user.id);
+    sendJson(response, 200, offers);
+  });
+  router.add('POST', '/api/waitlist/offers/:offerId/accept', async (request, response, params) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const offer = await acceptOfferService(
+      repository,
+      user.id,
+      params.offerId,
+    );
+    sendJson(response, 200, offer);
+  });
+  router.add('POST', '/api/waitlist/:offerId/accept', async (request, response, params) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const offer = await acceptOfferService(
+      repository,
+      user.id,
+      params.offerId,
+    );
+    sendJson(response, 200, offer);
   });
 }
 

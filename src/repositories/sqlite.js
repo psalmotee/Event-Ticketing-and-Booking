@@ -40,6 +40,7 @@ function bookingFromRow(row) {
     amountCents: row.amount_cents,
     priceCents: row.amount_cents,
     status: row.status,
+    createdAt: row.created_at,
   };
 }
 
@@ -203,8 +204,11 @@ export class SQLiteRepository {
       isNewBooking = !existingBooking;
       releasesSeats = Boolean(
         existingBooking &&
-        !["cancelled", "CANCELLED"].includes(existingBooking.status) &&
-        ["cancelled", "CANCELLED"].includes(booking.status),
+        (
+          (["pending", "paid", "CONFIRMED"].includes(existingBooking.status) &&
+            ["cancelled", "refunded", "CANCELLED"].includes(booking.status)) ||
+          booking.seatsNeedRelease === true
+        ),
       );
       if (isNewBooking) {
         const reservation = this.#database
@@ -267,8 +271,25 @@ export class SQLiteRepository {
     }
 
     if (isNewBooking) tier.available -= booking.quantity;
+    if (releasesSeats) tier.available += booking.quantity;
+    delete booking.seatsNeedRelease;
     this.#store.bookingsByReference.set(booking.reference, booking);
     return booking;
+  }
+
+  async compareAndSetBookingStatus(reference, fromStatuses, toStatus) {
+    const booking = this.#store.bookingsByReference.get(reference);
+    if (!booking || !fromStatuses.includes(booking.status)) return false;
+    const placeholders = fromStatuses.map(() => "?").join(",");
+    const result = this.#database
+      .prepare(
+        `UPDATE bookings SET status = ? WHERE reference = ? AND status IN (${placeholders})`,
+      )
+      .run(toStatus, reference, ...fromStatuses);
+    if (result.changes !== 1) return false;
+    booking.status = toStatus;
+    booking.seatsNeedRelease = true;
+    return true;
   }
 
   async getBooking(reference) {
