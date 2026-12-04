@@ -54,11 +54,11 @@ test("Build 4 API creates, publishes, searches, books, declines, pays and cancel
   await withServer(async (port) => {
     const organizer = await call(port, "/api/auth/signup", {
       method: "POST",
-      body: { email: "organizer@example.test", password: "passphrase-1", role: "organizer" },
+      body: { name: "Organizer", email: "organizer@example.test", password: "passphrase-1", role: "organizer" },
     });
     const attendee = await call(port, "/api/auth/signup", {
       method: "POST",
-      body: { email: "attendee@example.test", password: "passphrase-2" },
+      body: { name: "Attendee", email: "attendee@example.test", password: "passphrase-2" },
     });
     const created = await call(port, "/api/events", {
       method: "POST",

@@ -1,5 +1,5 @@
 export class DomainError extends Error {
-  constructor(code, message) {
+  constructor(code, message, details) {
     if (typeof code !== 'string' || code.length === 0) {
       throw new TypeError('DomainError code must be a non-empty string');
     }
@@ -10,5 +10,6 @@ export class DomainError extends Error {
     super(message);
     this.name = 'DomainError';
     this.code = code;
+    if (details !== undefined) this.details = details;
   }
 }

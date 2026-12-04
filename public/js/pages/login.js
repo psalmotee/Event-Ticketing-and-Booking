@@ -8,7 +8,9 @@ const safeNextPath = nextPath?.startsWith("/") && !nextPath.startsWith("//")
 
 function destination(user) {
   if (safeNextPath) return safeNextPath;
-  return user.role === "organizer" ? "/organizer.html" : "/tickets.html";
+  if (user.role === "organizer") return "/organizer.html";
+  if (user.role === "staff") return "/checkin.html";
+  return "/tickets.html";
 }
 
 for (const form of document.querySelectorAll("form")) {

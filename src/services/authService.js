@@ -13,9 +13,13 @@ function normalizeSignup(details) {
   if (!details || typeof details !== "object" || Array.isArray(details)) {
     throw new DomainError("VALIDATION", "Signup details must be an object");
   }
+  const name = typeof details.name === "string" ? details.name.trim() : "";
   const email = typeof details.email === "string" ? details.email.trim().toLowerCase() : "";
   const password = details.password;
   const role = details.role ?? "attendee";
+  if (!name || name.length > 100) {
+    throw new DomainError("VALIDATION", "Name is required and must be 100 characters or fewer");
+  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new DomainError("VALIDATION", "A valid email is required");
   }
@@ -25,7 +29,7 @@ function normalizeSignup(details) {
   if (!ROLES.has(role)) {
     throw new DomainError("VALIDATION", "Role must be attendee, organizer or staff");
   }
-  return { email, password, role };
+  return { name, email, password, role };
 }
 
 function credentialsError() {
@@ -33,13 +37,13 @@ function credentialsError() {
 }
 
 export async function signupService(repository, details) {
-  const { email, password, role } = normalizeSignup(details);
+  const { name, email, password, role } = normalizeSignup(details);
   if (await repository.getUserByEmail(email)) {
     throw new DomainError("EMAIL_TAKEN", "Email is already registered");
   }
   const user = {
     id: newId(),
-    name: email.split("@")[0],
+    name,
     email,
     role,
     passwordHash: await hashPassword(password),

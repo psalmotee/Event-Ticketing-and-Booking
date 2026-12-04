@@ -29,7 +29,7 @@ try {
   });
   await publishEventService(repository, event.id);
 
-  for (const [index, quantity] of [10, 10, 10, 10, 9].entries()) {
+  for (const [index, quantity] of [5, 5, 5, 5, 5, 5, 5, 5, 5, 4].entries()) {
     await createBookingService(repository, `initial-buyer-${index}`, {
       eventId: event.id,
       tierId: tier.id,

@@ -60,9 +60,14 @@ export function listMyBookings() {
   return request("/api/bookings");
 }
 
-export function cancelBooking(reference) {
+export function listMyWaitlist() {
+  return request("/api/waitlist");
+}
+
+export function cancelBooking(reference, quantity) {
   return request(`/api/bookings/${encodeURIComponent(reference)}/cancel`, {
     method: "POST",
+    body: quantity === undefined ? {} : { quantity },
   });
 }
 
@@ -71,7 +76,17 @@ export function previewRefund(reference) {
 }
 
 export function joinWaitlist(details) {
-  return request("/api/waitlist", { method: "POST", body: details });
+  const requestedQuantity = details.requestedQuantity ?? details.quantity ?? 1;
+  return request("/api/waitlist", {
+    method: "POST",
+    body: { ...details, quantity: requestedQuantity, requestedQuantity },
+  });
+}
+
+export function cancelWaitlist(waitlistId) {
+  return request(`/api/waitlist/${encodeURIComponent(waitlistId)}/cancel`, {
+    method: "POST",
+  });
 }
 
 export function listWaitlistOffers() {
@@ -84,8 +99,26 @@ export function acceptWaitlistOffer(offerId) {
   });
 }
 
+export function checkInTicket(code, eventId) {
+  return request("/api/checkin", {
+    method: "POST",
+    body: { code, ...(eventId ? { eventId } : {}) },
+  });
+}
+
+export function listStaffCheckins() {
+  return request("/api/staff/checkins");
+}
+
 export function createEvent(details) {
   return request("/api/events", { method: "POST", body: details });
+}
+
+export function updateEvent(eventId, details) {
+  return request(`/api/events/${encodeURIComponent(eventId)}`, {
+    method: "PATCH",
+    body: details,
+  });
 }
 
 export function addTier(eventId, details) {
@@ -93,6 +126,13 @@ export function addTier(eventId, details) {
     method: "POST",
     body: details,
   });
+}
+
+export function updateTier(eventId, tierId, details) {
+  return request(
+    `/api/events/${encodeURIComponent(eventId)}/tiers/${encodeURIComponent(tierId)}`,
+    { method: "PATCH", body: details },
+  );
 }
 
 export function publishEvent(eventId) {
@@ -103,4 +143,22 @@ export function publishEvent(eventId) {
 
 export function listMyEvents() {
   return request("/api/organizer/events");
+}
+
+export function listOrganizerBookings() {
+  return request("/api/organizer/bookings");
+}
+
+export function listNotifications() {
+  return request("/api/notifications");
+}
+
+export function markNotificationRead(notificationId) {
+  return request(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: "POST",
+  });
+}
+
+export function markAllNotificationsRead() {
+  return request("/api/notifications/read-all", { method: "POST" });
 }

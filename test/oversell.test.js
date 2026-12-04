@@ -37,7 +37,7 @@ test("50 connections competing for the last seat produce one booking", async () 
     });
     await publishEventService(setup, event.id);
 
-    for (const [index, quantity] of [10, 10, 10, 10, 9].entries()) {
+    for (const [index, quantity] of [5, 5, 5, 5, 5, 5, 5, 5, 5, 4].entries()) {
       await createBookingService(setup, `initial-buyer-${index}`, {
         eventId: event.id,
         tierId: tier.id,

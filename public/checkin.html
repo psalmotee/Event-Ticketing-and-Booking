@@ -9,14 +9,27 @@
   <body>
     <header class="site-header">
       <a class="brand" href="/index.html"><span class="brand-mark">T</span><span>Ticketing</span></a>
-      <nav class="main-nav" aria-label="Main navigation"><span>Staff check-in</span></nav>
+      <nav class="main-nav" aria-label="Main navigation">
+        <a class="main-nav__active" href="/checkin.html" hidden>Check-ins</a>
+        <a href="/index.html" hidden>Discover</a>
+        <a href="/tickets.html" hidden>My tickets</a>
+        <a href="/waitlist.html" hidden>Waitlist</a>
+      </nav>
+      <div class="header-auth" data-header-auth></div>
     </header>
     <main class="page-shell">
       <h1>Ticket check-in</h1>
       <form id="checkin-form" class="payment-form">
+        <div class="field scanner-controls">
+          <button id="start-scanner" class="button button--secondary" type="button">Scan ticket QR</button>
+          <button id="stop-scanner" class="button button--secondary" type="button" hidden>Stop camera</button>
+        </div>
+        <video id="scanner-video" class="checkin-scanner" playsinline hidden aria-label="Ticket QR scanner"></video>
+        <p id="scanner-status" class="form-message" role="status" aria-live="polite"></p>
         <div class="field">
           <label for="code">Ticket code</label>
           <textarea id="code" name="code" rows="4" required></textarea>
+          <p class="field-hint">Enter the short code printed on the ticket, or scan its QR code.</p>
         </div>
         <div class="field">
           <label for="event-id">Event ID (optional)</label>
@@ -25,7 +38,15 @@
         <button class="button" type="submit">Check in</button>
       </form>
       <div id="checkin-result" aria-live="polite"></div>
+      <section class="checkin-history">
+        <div class="section-heading">
+          <h2>Checked-in attendees</h2>
+          <p id="checkin-list-status" class="form-message" role="status" aria-live="polite"></p>
+        </div>
+        <div id="checkin-list" class="checkin-record-list" aria-live="polite"></div>
+      </section>
     </main>
     <script type="module" src="/js/pages/checkin.js"></script>
+    <script type="module" src="/js/navigation.js"></script>
   </body>
 </html>

@@ -9,24 +9,36 @@ import {
   createEventService,
   publishEventService,
   searchEventService,
+  updateEventService,
+  updateTierService,
 } from '../services/eventService.js';
 import {
   cancelBookingService,
   createBookingService,
   getBookingService,
-  listBookingsService,
+  listAttendeeBookingsService,
+  listOrganizerBookingsService,
+  listStaffCheckinsService,
   payBookingService,
 } from '../services/bookingService.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
+import { checkinService } from '../services/checkinService.js';
 import { registerAuthRoutes } from '../routes/auth.js';
 import { requireRole, requireUser } from './guards.js';
 import {
   acceptOfferService,
+  cancelWaitlistService,
   joinWaitlistService,
+  listUserWaitlistService,
 } from '../services/waitlistService.js';
 import { getOffers } from '../services/seatService.js';
-import { calculateRefund } from '../domain/refundPolicy.js';
+import {
+  calculateRefund,
+  getRefundPercentage,
+} from '../domain/refundPolicy.js';
 import { clock } from '../lib/clock.js';
+import { createNotification } from '../services/notificationService.js';
+import QRCode from 'qrcode';
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -50,15 +62,26 @@ function sendError(response, status, code, message) {
   sendJson(response, status, { error: { code, message } });
 }
 
+function sendDomainError(response, status, error) {
+  sendJson(response, status, {
+    error: {
+      code: error.code,
+      message: error.message,
+      ...(error.details === undefined ? {} : { details: error.details }),
+    },
+  });
+}
+
 function errorStatus(code) {
-  if (code === 'VALIDATION' || code === 'BAD_JSON') return 400;
+  if (code === 'VALIDATION' || code === 'BAD_JSON' || code === 'INVALID') return 400;
   if (code === 'NOT_FOUND') return 404;
   if (code === 'FORBIDDEN') return 403;
   if (['UNAUTHENTICATED', 'INVALID_CREDENTIALS'].includes(code)) return 401;
   if (code === 'EMAIL_TAKEN') return 409;
   if (code === 'PAYMENT_DECLINED') return 402;
   if (['SOLD_OUT', 'INVALID_STATE', 'INVALID_TRANSITION', 'ALREADY_CANCELLED',
-    'NOT_SOLD_OUT', 'ALREADY_ON_WAITLIST', 'OFFER_EXPIRED', 'BOOKING_EXPIRED'].includes(code)) {
+    'NOT_SOLD_OUT', 'ALREADY_ON_WAITLIST', 'OFFER_EXPIRED', 'BOOKING_EXPIRED',
+    'DUPLICATE'].includes(code)) {
     return 409;
   }
   return 500;
@@ -75,16 +98,67 @@ function registerApiRoutes(router, repository, paymentGateway) {
   router.add('POST', '/api/events', async (request, response, _params, body) => {
     const user = requireRole(requireUser(request), 'organizer');
     const event = await createEventService(repository, body, user.id);
+    await createNotification(repository, {
+      userId: user.id,
+      type: 'event_created',
+      title: 'Event created',
+      message: `${event.title ?? event.name} is ready to manage.`,
+      href: '/organizer.html',
+    });
     sendJson(response, 201, eventResponse(event));
+  });
+  router.add('PATCH', '/api/events/:id', async (request, response, params, body) => {
+    const user = requireRole(requireUser(request), 'organizer');
+    const event = await updateEventService(repository, params.id, body, user.id);
+    await createNotification(repository, {
+      userId: user.id,
+      type: 'event_updated',
+      title: 'Event updated',
+      message: `${event.title ?? event.name} was updated.`,
+      href: '/organizer.html',
+    });
+    sendJson(response, 200, eventResponse(event));
   });
   router.add('POST', '/api/events/:id/tiers', async (request, response, params, body) => {
     const user = requireRole(requireUser(request), 'organizer');
     const tier = await addTierService(repository, params.id, body, user.id);
+    await createNotification(repository, {
+      userId: user.id,
+      type: 'ticket_tier_created',
+      title: 'Ticket tier created',
+      message: `${tier.name} was added to the event.`,
+      href: '/organizer.html',
+    });
     sendJson(response, 201, tier);
+  });
+  router.add('PATCH', '/api/events/:id/tiers/:tierId', async (request, response, params, body) => {
+    const user = requireRole(requireUser(request), 'organizer');
+    const tier = await updateTierService(
+      repository,
+      params.id,
+      params.tierId,
+      body,
+      user.id,
+    );
+    await createNotification(repository, {
+      userId: user.id,
+      type: 'ticket_tier_updated',
+      title: 'Ticket tier updated',
+      message: `${tier.name} was updated.`,
+      href: '/organizer.html',
+    });
+    sendJson(response, 200, tier);
   });
   router.add('POST', '/api/events/:id/publish', async (request, response, params) => {
     const user = requireRole(requireUser(request), 'organizer');
     const event = await publishEventService(repository, params.id, user.id);
+    await createNotification(repository, {
+      userId: user.id,
+      type: 'event_published',
+      title: 'Event published',
+      message: `${event.title ?? event.name} is now visible to attendees.`,
+      href: '/organizer.html',
+    });
     sendJson(response, 200, eventResponse(event));
   });
   router.get('/api/events', async (request, response) => {
@@ -113,6 +187,10 @@ function registerApiRoutes(router, repository, paymentGateway) {
       .map(eventResponse);
     sendJson(response, 200, events);
   });
+  router.get('/api/organizer/bookings', async (request, response) => {
+    const user = requireRole(requireUser(request), 'organizer');
+    sendJson(response, 200, await listOrganizerBookingsService(repository, user.id));
+  });
   router.add('POST', '/api/bookings', async (request, response, _params, body) => {
     const user = requireRole(requireUser(request), 'attendee');
     const booking = await createBookingService(repository, user.id, body);
@@ -120,7 +198,18 @@ function registerApiRoutes(router, repository, paymentGateway) {
   });
   router.get('/api/bookings', async (request, response) => {
     const user = requireRole(requireUser(request), 'attendee');
-    sendJson(response, 200, await listBookingsService(repository, user.id));
+    const bookings = await listAttendeeBookingsService(repository, user.id);
+    const withCodes = await Promise.all(bookings.map(async (booking) => ({
+      ...booking,
+      ticketQr: booking.ticketToken
+        ? await QRCode.toDataURL(booking.ticketToken, {
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 220,
+        })
+        : null,
+    })));
+    sendJson(response, 200, withCodes);
   });
   router.get('/api/bookings/:reference', async (request, response, params) => {
     const user = requireRole(requireUser(request), 'attendee');
@@ -137,12 +226,13 @@ function registerApiRoutes(router, repository, paymentGateway) {
     );
     sendJson(response, 200, booking);
   });
-  router.add('POST', '/api/bookings/:reference/cancel', async (request, response, params) => {
+  router.add('POST', '/api/bookings/:reference/cancel', async (request, response, params, body) => {
     const user = requireRole(requireUser(request), 'attendee');
     const booking = await cancelBookingService(
       repository,
       user.id,
       params.reference,
+      { quantity: body?.quantity },
     );
     sendJson(response, 200, booking);
   });
@@ -154,12 +244,17 @@ function registerApiRoutes(router, repository, paymentGateway) {
       return;
     }
     const event = await repository.getEvent(booking.eventId);
+    const now = await repository.getCurrentTime?.() ?? clock.now();
+    const refundPolicy = {
+      startsAt: event?.date,
+      now,
+    };
+    const refundPercentage = getRefundPercentage(refundPolicy);
     const refundCents = calculateRefund({
       amountCents: booking.amountCents,
-      startsAt: event?.date,
-      now: clock.now(),
+      ...refundPolicy,
     });
-    sendJson(response, 200, { refundCents });
+    sendJson(response, 200, { refundCents, refundPercentage });
   });
   router.add('POST', '/api/waitlist', async (request, response, _params, body) => {
     const user = requireRole(requireUser(request), 'attendee');
@@ -169,6 +264,18 @@ function registerApiRoutes(router, repository, paymentGateway) {
       body,
     );
     sendJson(response, 201, entry);
+  });
+  router.get('/api/waitlist', async (request, response) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    sendJson(response, 200, await listUserWaitlistService(repository, user.id));
+  });
+  router.add('POST', '/api/waitlist/:waitlistId/cancel', async (request, response, params) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    sendJson(response, 200, await cancelWaitlistService(
+      repository,
+      user.id,
+      params.waitlistId,
+    ));
   });
   router.get('/api/waitlist/offers', async (request, response) => {
     const user = requireRole(requireUser(request), 'attendee');
@@ -193,6 +300,40 @@ function registerApiRoutes(router, repository, paymentGateway) {
       params.offerId,
     );
     sendJson(response, 200, offer);
+  });
+  router.add('POST', '/api/checkin', async (request, response, _params, body) => {
+    const booking = await checkinService(repository, body?.code, {
+      request,
+      eventId: body?.eventId,
+    });
+    sendJson(response, 200, booking);
+  });
+  router.get('/api/staff/checkins', async (request, response) => {
+    requireRole(requireUser(request), 'staff');
+    sendJson(response, 200, await listStaffCheckinsService(repository));
+  });
+  router.get('/api/notifications', async (request, response) => {
+    const user = requireUser(request);
+    sendJson(response, 200, await repository.listNotifications(user.id));
+  });
+  router.add('POST', '/api/notifications/read-all', async (request, response) => {
+    const user = requireUser(request);
+    await repository.markAllNotificationsRead(user.id, clock.now().toISOString());
+    sendJson(response, 200, { success: true });
+  });
+  router.add('POST', '/api/notifications/:notificationId/read', async (
+    request,
+    response,
+    params,
+  ) => {
+    const user = requireUser(request);
+    const updated = await repository.markNotificationRead(
+      user.id,
+      params.notificationId,
+      clock.now().toISOString(),
+    );
+    if (!updated) throw new DomainError('NOT_FOUND', 'Notification not found');
+    sendJson(response, 200, { success: true });
   });
 }
 
@@ -310,7 +451,7 @@ export function createApp({
         return;
       }
       if (error instanceof DomainError) {
-        sendError(response, errorStatus(error.code), error.code, error.message);
+        sendDomainError(response, errorStatus(error.code), error);
         return;
       }
       if (!response.headersSent) {

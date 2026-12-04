@@ -19,5 +19,15 @@ export function createDatabase(
   if (!userColumns.some((column) => column.name === "password_hash")) {
     database.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
   }
+  const bookingColumns = database.prepare("PRAGMA table_info(bookings)").all();
+  if (!bookingColumns.some((column) => column.name === "checked_in_at")) {
+    database.exec("ALTER TABLE bookings ADD COLUMN checked_in_at TEXT");
+  }
+  if (!bookingColumns.some((column) => column.name === "checked_in_by")) {
+    database.exec("ALTER TABLE bookings ADD COLUMN checked_in_by TEXT REFERENCES users(id)");
+  }
+  if (!bookingColumns.some((column) => column.name === "expires_at")) {
+    database.exec("ALTER TABLE bookings ADD COLUMN expires_at TEXT");
+  }
   return database;
 }
