@@ -1,11 +1,26 @@
 import { DomainError } from "./errors.js";
 
-export function calculateRefund({ amountCents, startsAt, now } = {}) {
-  if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
-    throw new DomainError("VALIDATION", "amountCents must be a whole number");
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function databaseTimestamp(value) {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value !== "string") return Number.NaN;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T00:00:00Z`).getTime();
   }
-  const start = new Date(startsAt).getTime();
-  const current = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const normalized = value.includes(" ")
+    ? value.replace(" ", "T")
+    : value;
+  const withDatabaseTimezone = /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i
+    .test(normalized)
+    ? normalized
+    : `${normalized}Z`;
+  return new Date(withDatabaseTimezone).getTime();
+}
+
+export function getRefundPercentage({ startsAt, now } = {}) {
+  const start = databaseTimestamp(startsAt);
+  const current = databaseTimestamp(now);
   if (!Number.isFinite(start) || !Number.isFinite(current)) {
     throw new DomainError("VALIDATION", "startsAt and now must be valid dates");
   }
@@ -13,10 +28,19 @@ export function calculateRefund({ amountCents, startsAt, now } = {}) {
     throw new DomainError("EVENT_STARTED", "The event has started");
   }
 
-  const daysBefore = (start - current) / (24 * 60 * 60 * 1000);
-  if (daysBefore >= 7) return Math.floor(amountCents);
-  if (daysBefore >= 2) return Math.floor(amountCents * 0.5);
+  const timeUntilStart = start - current;
+  if (timeUntilStart >= 7 * DAY_MS) return 100;
+  if (timeUntilStart >= 2 * DAY_MS) return 50;
   return 0;
+}
+
+export function calculateRefund({ amountCents, startsAt, now } = {}) {
+  if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
+    throw new DomainError("VALIDATION", "amountCents must be a whole number");
+  }
+  return Math.floor(
+    amountCents * getRefundPercentage({ startsAt, now }) / 100,
+  );
 }
 
 export default calculateRefund;

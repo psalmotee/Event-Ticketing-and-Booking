@@ -1,7 +1,8 @@
 import { clock, getNow } from "../lib/clock.js";
 import { DomainError } from "../domain/errors.js";
-import { releaseSeats } from "../services/seatService.js";
+import { expireAndOffer, releaseSeats } from "../services/seatService.js";
 import { HOLD_TIME_MS } from "../services/bookingService.js";
+import { createNotification } from "../services/notificationService.js";
 
 export { HOLD_TIME_MS };
 
@@ -29,6 +30,21 @@ export async function runMaintenance(
         booking.status = "cancelled";
       }
       await repository.saveBooking(booking);
+      await createNotification(repository, {
+        userId: booking.userId,
+        type: "booking_expired",
+        title: "Payment hold expired",
+        message: `Booking ${booking.reference} expired and its seats were released.`,
+        href: "/tickets.html",
+      });
+      const event = await repository.getEvent(booking.eventId);
+      await createNotification(repository, {
+        userId: event?.organizerId,
+        type: "booking_expired",
+        title: "Unpaid booking expired",
+        message: `An unpaid booking for ${event?.title ?? event?.name ?? "your event"} expired.`,
+        href: "/organizer.html",
+      });
       await releaseSeats({
         repository,
         eventId: booking.eventId,
@@ -37,6 +53,16 @@ export async function runMaintenance(
         activeClock,
       });
       cancelled.push(booking);
+    }
+  }
+  for (const event of await repository.listEvents()) {
+    for (const tier of event.tiers.values()) {
+      await expireAndOffer({
+        repository,
+        eventId: event.id,
+        tierId: tier.id,
+        clock: activeClock,
+      });
     }
   }
   return cancelled;

@@ -10,11 +10,13 @@
     <header class="site-header">
       <a class="brand" href="/index.html"><span class="brand-mark" aria-hidden="true">T</span><span>Ticketing</span></a>
       <nav class="main-nav" aria-label="Main navigation">
-        <a href="/index.html">Discover</a>
-        <a href="/tickets.html">My tickets</a>
-        <a class="main-nav__active" href="/organizer.html">Organizer</a>
+        <a href="/index.html" hidden>Discover</a>
+        <a href="/tickets.html" hidden>My tickets</a>
+        <a href="/waitlist.html" hidden>Waitlist</a>
+        <a class="main-nav__active" href="/organizer.html" hidden>Event</a>
+        <a href="/checkin.html" hidden>Check-ins</a>
       </nav>
-      <a class="header-action" href="/index.html">Browse events</a>
+      <div class="header-auth" data-header-auth></div>
     </header>
     <main id="app" class="page-shell">
       <p class="eyebrow">Organizer tools</p>
@@ -24,5 +26,6 @@
       </section>
     </main>
     <script type="module" src="/js/pages/organizer.js"></script>
+    <script type="module" src="/js/navigation.js"></script>
   </body>
 </html>

@@ -34,12 +34,15 @@ CREATE TABLE IF NOT EXISTS bookings (
   user_id TEXT NOT NULL REFERENCES users(id),
   tier_id TEXT NOT NULL REFERENCES ticket_tiers(id),
   reference TEXT NOT NULL UNIQUE,
-  quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 10),
+  quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 5),
   amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+  checked_in_at TEXT,
+  checked_in_by TEXT REFERENCES users(id),
   status TEXT NOT NULL CHECK (status IN (
     'pending', 'paid', 'cancelled', 'refunded', 'checked_in', 'CONFIRMED', 'CANCELLED'
   )),
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS waitlist_entries (
@@ -51,3 +54,17 @@ CREATE TABLE IF NOT EXISTS waitlist_entries (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE(tier_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  href TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  read_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS notifications_user_created_idx
+  ON notifications(user_id, created_at DESC);

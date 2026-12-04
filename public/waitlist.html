@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My waitlist | Ticketing</title>
+    <link rel="stylesheet" href="/css/styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index.html"><span class="brand-mark">T</span><span>Ticketing</span></a>
+      <nav class="main-nav" aria-label="Main navigation">
+        <a href="/index.html" hidden>Discover</a>
+        <a href="/tickets.html" hidden>My tickets</a>
+        <a class="main-nav__active" href="/waitlist.html" hidden>Waitlist</a>
+        <a href="/organizer.html" hidden>Event</a>
+        <a href="/checkin.html" hidden>Check-ins</a>
+      </nav>
+      <div class="header-auth" data-header-auth></div>
+    </header>
+    <main class="page-shell">
+      <h1>My waitlist</h1>
+      <p class="muted waitlist-help">Offers go to the earliest person who joined. This page checks for updates automatically.</p>
+      <div class="waitlist-controls">
+        <label for="waitlist-sort">Sort by</label>
+        <select id="waitlist-sort">
+          <option value="eventDate">Soonest event</option>
+          <option value="queuePosition">Queue position</option>
+          <option value="requestedQuantity">Requested quantity</option>
+          <option value="eventTitle">Event name</option>
+        </select>
+      </div>
+      <div id="waitlist" aria-live="polite">Loading waitlists...</div>
+    </main>
+    <script type="module" src="/js/pages/waitlist.js"></script>
+    <script type="module" src="/js/navigation.js"></script>
+  </body>
+</html>

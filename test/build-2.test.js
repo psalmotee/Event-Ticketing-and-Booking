@@ -183,7 +183,7 @@ test('S06 rejects zero, negative, fractional, and over-limit quantities', () => 
   const store = createStore();
   const event = createEvent(store, { name: 'Event' });
   const tier = addTier(store, event.id, { name: 'General', priceCents: 500, capacity: 20 });
-  for (const quantity of [0, -1, 1.5, 11]) {
+  for (const quantity of [0, -1, 1.5, 6, 11]) {
     assert.equal(errorCode(() => bookTickets(store, {
       eventId: event.id, tierId: tier.id, customerName: 'Ada', quantity,
     })), 'VALIDATION');

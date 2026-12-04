@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign up | Ticketing</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header" data-account-page>
+      <a class="brand" href="/index.html"><span class="brand-mark" aria-hidden="true">T</span><span>Ticketing</span></a>
+      <nav class="main-nav" aria-label="Main navigation">
+        <a href="/index.html" hidden>Discover</a>
+        <a href="/tickets.html" hidden>My tickets</a>
+        <a href="/waitlist.html" hidden>Waitlist</a>
+        <a href="/organizer.html" hidden>Event</a>
+        <a href="/checkin.html" hidden>Check-ins</a>
+      </nav>
+      <div class="header-auth" data-header-auth></div>
+    </header>
+    <main id="app" class="page-shell account-page">
+      <p class="eyebrow">Your account</p>
+      <h1>Create your account</h1>
+      <p id="page-message" class="form-message" role="status" aria-live="polite"></p>
+      <section class="form-panel account-form">
+        <h2>Sign up</h2>
+        <form id="signup-form">
+          <label class="field"><span>Name</span><input name="name" type="text" autocomplete="name" maxlength="100" required /></label>
+          <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
+          <label class="field"><span>Password (at least 8 characters)</span><input name="password" type="password" minlength="8" autocomplete="new-password" required /></label>
+          <label class="field"><span>Account role</span>
+            <select name="role" required>
+              <option value="attendee">Attendee</option>
+              <option value="organizer">Organizer</option>
+              <option value="staff">Staff</option>
+            </select>
+          </label>
+          <button class="button" type="submit">Sign up</button>
+          <p class="form-message" data-error="signup" role="alert"></p>
+        </form>
+        <p class="account-switch">Already have an account? <a href="/login.html">Log in</a></p>
+      </section>
+    </main>
+    <script type="module" src="/js/pages/login.js"></script>
+    <script type="module" src="/js/navigation.js"></script>
+  </body>
+</html>

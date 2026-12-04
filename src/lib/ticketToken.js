@@ -10,6 +10,39 @@ function getSecret(explicitSecret, environment = process.env) {
   return secret;
 }
 
+export function formatTicketCode(reference) {
+  if (typeof reference !== "string" || reference.trim() === "") {
+    throw new TypeError("A booking reference is required");
+  }
+  const compact = reference.trim().toUpperCase();
+  return compact;
+}
+
+export function parseTicketCode(value) {
+  if (typeof value !== "string") return null;
+  const code = value.trim().toUpperCase();
+  const formatted = /^TKT-([A-Z0-9]{5})-([A-Z0-9]{5})-([0-9A-F]{8})-([0-9A-F]{8})$/.exec(code);
+  if (formatted) {
+    const reference = `${formatted[1]}${formatted[2]}`;
+    const suppliedSignature = Buffer.from(`${formatted[3]}${formatted[4]}`, "hex");
+    const expectedSignature = Buffer.from(
+      createHmac("sha256", getSecret()).update(reference).digest("hex").slice(0, 16),
+      "hex",
+    );
+    if (
+      suppliedSignature.length === expectedSignature.length
+      && timingSafeEqual(suppliedSignature, expectedSignature)
+    ) {
+      return reference;
+    }
+    return null;
+  }
+  if (/^[A-Z0-9]{10}$/.test(code)) return code;
+  return /^[A-Z0-9-]{1,64}$/.test(code)
+    ? code
+    : null;
+}
+
 function base64UrlEncode(value) {
   return Buffer.from(value).toString("base64url");
 }

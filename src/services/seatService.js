@@ -1,7 +1,8 @@
 import { newId } from "../domain/ids.js";
 import { clock } from "../lib/clock.js";
+import { createNotification } from "./notificationService.js";
 
-export const DEFAULT_OFFER_MS = 15 * 60 * 1000;
+export const DEFAULT_OFFER_MS = 60 * 60 * 1000;
 
 function stores(repository) {
   return repository.domainStore;
@@ -55,23 +56,56 @@ export async function expireAndOffer({
       activeClock.now().getTime() >= new Date(offer.expiresAt).getTime()
     ) {
       offer.status = "expired";
-      tier.available += offer.quantity;
+      if (repository.atomicReservations) {
+        await repository.releaseWaitlistSeats(eventId, tierId, offer.quantity);
+      } else {
+        tier.available += offer.quantity;
+      }
+      const entry = store.waitlistEntries?.get(offer.entryId);
+      if (entry) entry.status = "EXPIRED";
       offers.set(offerId, offer);
+      await createNotification(repository, {
+        userId: offer.userId,
+        type: "waitlist_offer_expired",
+        title: "Waitlist offer expired",
+        message: "The ticket offer expired and was passed to the next person in line.",
+        href: "/waitlist.html",
+      });
     }
   }
   if (!tier || tier.available <= 0) return [];
 
   const waitlist = getWaitlist(store, eventId, tierId);
-  while (waitlist.length) {
+  const createdOffers = [];
+  while (waitlist.length && tier.available > 0) {
     const entry = waitlist[0];
     const activeOffer = [...offers.values()].find(
       (offer) => offer.entryId === entry.id && offer.status === "offered",
     );
-    if (activeOffer) return [activeOffer];
-    waitlist.shift();
+    if (activeOffer) {
+      createdOffers.push(activeOffer);
+      waitlist.shift();
+      continue;
+    }
+    if (entry.status !== "WAITING") {
+      waitlist.shift();
+      continue;
+    }
     if (entry.status === "WAITING") {
-      const heldQuantity = tier.available;
-      tier.available = 0;
+      const requestedQuantity = entry.requestedQuantity ?? entry.quantity ?? 1;
+      const heldQuantity = Math.min(requestedQuantity, tier.available);
+      if (repository.atomicReservations) {
+        const reserved = await repository.holdWaitlistSeats(
+          eventId,
+          tierId,
+          heldQuantity,
+        );
+        if (!reserved) return createdOffers;
+      } else {
+        if (tier.available < heldQuantity) return createdOffers;
+        tier.available -= heldQuantity;
+      }
+      waitlist.shift();
       const offer = {
         id: newId(),
         entryId: entry.id,
@@ -84,11 +118,18 @@ export async function expireAndOffer({
         expiresAt: new Date(activeClock.now().getTime() + offerMs).toISOString(),
       };
       offers.set(offer.id, offer);
+      createdOffers.push(offer);
       entry.status = "OFFERED";
-      return [offer];
+      await createNotification(repository, {
+        userId: entry.userId,
+        type: "waitlist_offer",
+        title: "A ticket is available",
+        message: `An offer for ${heldQuantity} ticket${heldQuantity === 1 ? "" : "s"} is available. You requested up to ${requestedQuantity}; claim within one hour.`,
+        href: "/waitlist.html",
+      });
     }
   }
-  return [];
+  return createdOffers;
 }
 
 export const offerNextWaitlistPerson = expireAndOffer;

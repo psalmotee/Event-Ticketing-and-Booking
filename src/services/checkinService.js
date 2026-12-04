@@ -1,6 +1,11 @@
 import { DomainError } from "../domain/errors.js";
-import { verifyTicketToken } from "../lib/ticketToken.js";
-import { requireRole } from "../http/guards.js";
+import {
+  formatTicketCode,
+  parseTicketCode,
+  verifyTicketToken,
+} from "../lib/ticketToken.js";
+import { createNotification } from "./notificationService.js";
+import { requireRole, requireUser } from "../http/guards.js";
 
 function requireRepository(repository) {
   if (!repository?.getBooking) {
@@ -10,17 +15,21 @@ function requireRepository(repository) {
 
 export async function checkinService(repository, code, options = {}) {
   requireRepository(repository);
-  if (options.request) requireRole(options.request, "staff");
+  let staff;
+  if (options.request) {
+    staff = requireRole(requireUser(options.request), "staff");
+  }
   if (options.role && options.role !== "staff") {
     throw new DomainError("FORBIDDEN", "Staff role is required");
   }
 
   const payload = verifyTicketToken(code, options.secret);
-  if (!payload) {
+  const reference = payload?.reference ?? parseTicketCode(code);
+  if (!reference) {
     throw new DomainError("INVALID", "Ticket code is invalid");
   }
 
-  const booking = await repository.getBooking(payload.reference);
+  const booking = await repository.getBooking(reference);
   if (!booking) {
     throw new DomainError("INVALID", "Ticket code is invalid");
   }
@@ -36,6 +45,7 @@ export async function checkinService(repository, code, options = {}) {
     const result = await repository.checkInBooking(
       booking.reference,
       booking.checkedInAt ?? new Date().toISOString(),
+      staff?.id,
     );
     throw new DomainError(
       "DUPLICATE",
@@ -51,6 +61,7 @@ export async function checkinService(repository, code, options = {}) {
     const result = await repository.checkInBooking(
       booking.reference,
       options.now ? new Date(options.now).toISOString() : new Date().toISOString(),
+      staff?.id,
     );
     if (!result.checkedIn) {
       throw new DomainError(
@@ -61,7 +72,30 @@ export async function checkinService(repository, code, options = {}) {
     }
     booking.status = "checked_in";
     booking.checkedInAt = result.checkedInAt;
-    return booking;
+    if (staff?.id) booking.checkedInBy = staff.id;
+    await createNotification(repository, {
+      userId: booking.userId,
+      type: "ticket_checked_in",
+      title: "Ticket checked in",
+      message: `Your ticket ${formatTicketCode(booking.reference)} has been checked in.`,
+      href: "/tickets.html",
+    });
+    await createNotification(repository, {
+      userId: staff?.id,
+      type: "attendee_checked_in",
+      title: "Attendee checked in",
+      message: `Ticket ${formatTicketCode(booking.reference)} was checked in.`,
+      href: "/checkin.html",
+    });
+    const event = await repository.getEvent(booking.eventId);
+    await createNotification(repository, {
+      userId: event?.organizerId,
+      type: "attendee_checked_in",
+      title: "Attendee checked in",
+      message: `A ticket for ${event?.title ?? event?.name ?? "your event"} was checked in.`,
+      href: "/organizer.html",
+    });
+    return { ...booking, ticketCode: formatTicketCode(booking.reference) };
   }
 
   throw new TypeError("Repository does not support atomic check-in");

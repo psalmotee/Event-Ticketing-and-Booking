@@ -2,7 +2,7 @@ import { DomainError } from "./errors.js";
 import { newId, newReference } from "./ids.js";
 import { Queue } from "./waitlistQueue.js";
 
-const MAX_TICKETS = 10;
+export const MAX_TICKETS_PER_BOOKING = 5;
 
 function requireObject(value, name) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -98,6 +98,26 @@ export function createEvent(store, details) {
   return event;
 }
 
+export function updateEvent(store, eventId, details) {
+  requireObject(store, "store");
+  requireObject(details, "event");
+  const event = getEvent(store, eventId);
+  const usesBuildTwoShape = event.title !== undefined
+    || ["title", "city", "venue", "date"].some((key) => key in details);
+  const name = requireText(
+    details.title ?? details.name ?? event.title ?? event.name,
+    "event title",
+  );
+  event.name = name;
+  if (usesBuildTwoShape) {
+    event.title = name;
+    event.city = requireText(details.city ?? event.city, "event city");
+    event.venue = requireText(details.venue ?? event.venue, "event venue");
+    event.date = requireDate(details.date ?? event.date, "event date");
+  }
+  return event;
+}
+
 export function addTier(store, eventId, details) {
   requireObject(store, "store");
   requireText(eventId, "eventId");
@@ -118,14 +138,41 @@ export function addTier(store, eventId, details) {
   return tier;
 }
 
+export function updateTier(store, eventId, tierId, details) {
+  requireObject(store, "store");
+  requireObject(details, "tier");
+  const tier = getTier(store, eventId, tierId);
+  const name = requireText(details.name ?? tier.name, "tier name");
+  const capacity = requirePositiveInteger(
+    details.capacity ?? tier.capacity,
+    "tier capacity",
+  );
+  const priceCents = requireCents(
+    details.priceCents ?? tier.priceCents,
+    "tier priceCents",
+  );
+  const sold = tier.capacity - tier.available;
+  if (capacity < sold) {
+    throw new DomainError(
+      "VALIDATION",
+      "Tier capacity cannot be less than the number of tickets already sold",
+    );
+  }
+  tier.name = name;
+  tier.capacity = capacity;
+  tier.available = capacity - sold;
+  tier.priceCents = priceCents;
+  return tier;
+}
+
 function bookingDetails(details, operation) {
   requireObject(details, operation);
   const eventId = requireText(details.eventId, "eventId");
   const tierId = requireText(details.tierId, "tierId");
   const customerName = requireText(details.customerName, "customerName");
   const quantity = requirePositiveInteger(details.quantity, "quantity");
-  if (quantity > MAX_TICKETS) {
-    throw new DomainError("VALIDATION", "quantity must be between 1 and 10");
+  if (quantity > MAX_TICKETS_PER_BOOKING) {
+    throw new DomainError("VALIDATION", "You can book no more than 5 tickets per booking");
   }
   return { eventId, tierId, customerName, quantity };
 }

@@ -4,12 +4,19 @@ import { request } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { signTicketToken, verifyTicketToken } from "../src/lib/ticketToken.js";
+import {
+  formatTicketCode,
+  parseTicketCode,
+  signTicketToken,
+  verifyTicketToken,
+} from "../src/lib/ticketToken.js";
 import { checkinService } from "../src/services/checkinService.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { createSQLiteRepository } from "../src/repositories/sqlite.js";
 import { startServer } from "../src/server.js";
 import { DomainError } from "../src/domain/errors.js";
+
+process.env.TICKET_SECRET ??= "build-9-ticket-test-secret";
 
 function paidBooking(reference, eventId = "event-1", status = "paid") {
   return {
@@ -34,6 +41,22 @@ test("ticket tokens reject forged codes and contain no personal data", () => {
     Buffer.from(token.split(".")[0], "base64url").toString("utf8"),
   );
   assert.deepEqual(Object.keys(payload).sort(), ["iat", "reference"]);
+  const shortCode = formatTicketCode("A2BCD34XEF");
+  assert.equal(shortCode, "A2BCD34XEF");
+  assert.equal(parseTicketCode(shortCode), "A2BCD34XEF");
+  assert.equal(parseTicketCode("A2BCD34XE!"), null);
+});
+
+test("staff accepts the short ticket code displayed on attendee tickets", async () => {
+  const repository = createMemoryRepository();
+  await repository.saveBooking(paidBooking("A2BCD34XEF"));
+  const checkedIn = await checkinService(
+    repository,
+    formatTicketCode("A2BCD34XEF"),
+    { role: "staff" },
+  );
+  assert.equal(checkedIn.status, "checked_in");
+  assert.equal(checkedIn.ticketCode, "A2BCD34XEF");
 });
 
 test("check-in rejects cancelled, duplicate and wrong-role requests", async () => {

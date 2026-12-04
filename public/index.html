@@ -13,13 +13,16 @@
         <span>Ticketing</span>
       </a>
       <nav class="main-nav" aria-label="Main navigation">
-        <a class="main-nav__active" href="/index.html">Discover</a>
-        <a href="/tickets.html">My tickets</a>
-        <a href="/organizer.html">Organizer</a>
+        <a class="main-nav__active" href="/index.html" hidden>Discover</a>
+        <a href="/tickets.html" hidden>My tickets</a>
+        <a href="/waitlist.html" hidden>Waitlist</a>
+        <a href="/organizer.html" hidden>Event</a>
+        <a href="/checkin.html" hidden>Check-ins</a>
       </nav>
-      <a class="header-action" href="/login.html">Log in</a>
+      <div class="header-auth" data-header-auth></div>
     </header>
     <main id="app" class="page-shell"></main>
     <script type="module" src="/js/pages/home.js"></script>
+    <script type="module" src="/js/navigation.js"></script>
   </body>
 </html>
