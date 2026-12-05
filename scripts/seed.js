@@ -3,9 +3,9 @@ import {
   createEventService,
   publishEventService,
 } from "../src/services/eventService.js";
-import { createSQLiteRepository } from "../src/repositories/sqlite.js";
+import { createConfiguredRepository } from "../src/repositories/factory.js";
 
-const repository = createSQLiteRepository();
+const repository = await createConfiguredRepository();
 
 try {
   if ((await repository.listEvents()).length > 0) {

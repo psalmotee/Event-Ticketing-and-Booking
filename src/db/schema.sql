@@ -50,9 +50,28 @@ CREATE TABLE IF NOT EXISTS waitlist_entries (
   event_id TEXT NOT NULL REFERENCES events(id),
   tier_id TEXT NOT NULL REFERENCES ticket_tiers(id),
   user_id TEXT NOT NULL REFERENCES users(id),
+  requested_quantity INTEGER NOT NULL DEFAULT 1 CHECK (requested_quantity BETWEEN 1 AND 5),
   status TEXT NOT NULL DEFAULT 'WAITING',
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(tier_id, user_id)
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS waitlist_active_tier_user_idx
+  ON waitlist_entries(tier_id, user_id)
+  WHERE status IN ('WAITING', 'OFFERED');
+
+CREATE TABLE IF NOT EXISTS waitlist_offers (
+  id TEXT PRIMARY KEY,
+  entry_id TEXT NOT NULL REFERENCES waitlist_entries(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  event_id TEXT NOT NULL REFERENCES events(id),
+  tier_id TEXT NOT NULL REFERENCES ticket_tiers(id),
+  quantity INTEGER NOT NULL CHECK (quantity >= 1),
+  status TEXT NOT NULL CHECK (status IN (
+    'offered', 'claiming', 'accepted', 'expired', 'cancelled'
+  )),
+  offered_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  booking_reference TEXT
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
