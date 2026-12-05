@@ -4,6 +4,9 @@
   "description": "",
   "main": "index.js",
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "test": "node --test",
     "build": "node --check src/server.js",
@@ -14,6 +17,7 @@
     "oversell": "node scripts/oversell-demo.js"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "qrcode": "^1.5.4"
   },
   "author": "Samson Tolulope Moradeyo",

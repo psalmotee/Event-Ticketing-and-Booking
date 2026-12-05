@@ -126,6 +126,18 @@ export class MemoryRepository {
     }
   }
 
+  async saveWaitlistEntry(entry) {
+    this.#store.waitlistEntries ??= new Map();
+    this.#store.waitlistEntries.set(entry.id, entry);
+    return entry;
+  }
+
+  async saveWaitlistOffer(offer) {
+    this.#store.waitlistOffers ??= new Map();
+    this.#store.waitlistOffers.set(offer.id, offer);
+    return offer;
+  }
+
   get domainStore() {
     return this.#store;
   }
