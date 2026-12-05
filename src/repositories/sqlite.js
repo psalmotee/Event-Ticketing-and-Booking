@@ -1,65 +1,23 @@
 import { createDatabase } from "../db/connection.js";
 import { DomainError } from "../domain/errors.js";
-
-function eventFromRow(row) {
-  const event = {
-    id: row.id,
-    name: row.title,
-    tiers: new Map(),
-    published: row.published === 1,
-  };
-  if (row.city !== null || row.venue !== null || row.starts_at !== null) {
-    event.title = row.title;
-    event.city = row.city;
-    event.venue = row.venue;
-    event.date = row.starts_at;
-  }
-  if (row.organizer_id !== null) event.organizerId = row.organizer_id;
-  return event;
-}
-
-function tierFromRow(row) {
-  return {
-    id: row.id,
-    eventId: row.event_id,
-    name: row.name,
-    priceCents: row.price_cents,
-    capacity: row.capacity,
-    available: row.capacity - row.sold,
-  };
-}
-
-function bookingFromRow(row) {
-  const createdAt = row.created_at?.includes(" ")
-    ? `${row.created_at.replace(" ", "T")}Z`
-    : row.created_at;
-  return {
-    id: row.id,
-    eventId: row.event_id,
-    tierId: row.tier_id,
-    reference: row.reference,
-    userId: row.user_id,
-    quantity: row.quantity,
-    amountCents: row.amount_cents,
-    priceCents: row.amount_cents,
-    status: row.status,
-    createdAt,
-    expiresAt: row.expires_at ?? undefined,
-    checkedInAt: row.checked_in_at ?? undefined,
-    checkedInBy: row.checked_in_by ?? undefined,
-  };
-}
-
-function userFromRow(row) {
-  if (!row) return undefined;
-  return {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    passwordHash: row.password_hash,
-  };
-}
+import {
+  SQL,
+  applyBookingToStore,
+  applyCancelToStore,
+  applyCheckInToStore,
+  bookingFromRow,
+  bookingParams,
+  computeCancelPlan,
+  emailTakenError,
+  eventParams,
+  hydrateStore,
+  notificationFromRow,
+  shouldReleaseSeatsOnSave,
+  tierParams,
+  userFromRow,
+  waitlistEntryParams,
+  waitlistOfferParams,
+} from "./sqlShared.js";
 
 export class SQLiteRepository {
   #database;
@@ -78,90 +36,42 @@ export class SQLiteRepository {
   }
 
   getCurrentTime() {
-    const row = this.#database
-      .prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS now")
-      .get();
+    const row = this.#database.prepare(SQL.NOW).get();
     return new Date(row.now);
   }
 
   async getUserByEmail(email) {
-    const row = this.#database
-      .prepare("SELECT id, name, email, role, password_hash FROM users WHERE email = ?")
-      .get(email);
-    return userFromRow(row);
+    return userFromRow(this.#database.prepare(SQL.USER_BY_EMAIL).get(email));
   }
 
   async getUserById(id) {
-    const row = this.#database
-      .prepare("SELECT id, name, email, role, password_hash FROM users WHERE id = ?")
-      .get(id);
-    return userFromRow(row);
+    return userFromRow(this.#database.prepare(SQL.USER_BY_ID).get(id));
   }
 
   async createUser(user) {
     const result = this.#database
-      .prepare(
-        `INSERT INTO users (id, name, email, password_hash, role)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(email) DO NOTHING`,
-      )
+      .prepare(SQL.CREATE_USER)
       .run(user.id, user.name, user.email, user.passwordHash, user.role);
-    if (result.changes !== 1) {
-      const error = new Error("Email is already registered");
-      error.code = "EMAIL_TAKEN";
-      throw error;
-    }
+    if (result.changes !== 1) throw emailTakenError();
     return user;
   }
 
   #loadStore() {
-    const events = this.#database.prepare("SELECT * FROM events").all();
-    for (const row of events) this.#store.events.set(row.id, eventFromRow(row));
-
-    const tiers = this.#database.prepare("SELECT * FROM ticket_tiers").all();
-    for (const row of tiers) {
-      const event = this.#store.events.get(row.event_id);
-      if (event) event.tiers.set(row.id, tierFromRow(row));
-    }
-
-    const bookings = this.#database
-      .prepare(
-        `
-      SELECT bookings.*, ticket_tiers.event_id
-      FROM bookings
-      JOIN ticket_tiers ON ticket_tiers.id = bookings.tier_id
-    `,
-      )
-      .all();
-    for (const row of bookings) {
-      this.#store.bookingsByReference.set(row.reference, bookingFromRow(row));
-    }
+    hydrateStore(this.#store, {
+      events: this.#database.prepare(SQL.ALL_EVENTS).all(),
+      tiers: this.#database.prepare(SQL.ALL_TIERS).all(),
+      bookings: this.#database.prepare(SQL.ALL_BOOKINGS).all(),
+      waitlistEntries: this.#database
+        .prepare(SQL.ALL_WAITLIST_ENTRIES)
+        .all(),
+      waitlistOffers: this.#database
+        .prepare(SQL.ALL_WAITLIST_OFFERS)
+        .all(),
+    });
   }
 
   async saveEvent(event) {
-    this.#database
-      .prepare(
-        `
-      INSERT INTO events (id, organizer_id, title, city, venue, starts_at, published)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        organizer_id = excluded.organizer_id,
-        title = excluded.title,
-        city = excluded.city,
-        venue = excluded.venue,
-        starts_at = excluded.starts_at,
-        published = excluded.published
-    `,
-      )
-      .run(
-        event.id,
-        event.organizerId ?? null,
-        event.title ?? event.name,
-        event.city ?? null,
-        event.venue ?? null,
-        event.date ?? null,
-        event.published ? 1 : 0,
-      );
+    this.#database.prepare(SQL.UPSERT_EVENT).run(...eventParams(event));
     this.#store.events.set(event.id, event);
     return event;
   }
@@ -175,27 +85,7 @@ export class SQLiteRepository {
   }
 
   async saveTier(tier) {
-    this.#database
-      .prepare(
-        `
-      INSERT INTO ticket_tiers (id, event_id, name, price_cents, capacity, sold)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        event_id = excluded.event_id,
-        name = excluded.name,
-        price_cents = excluded.price_cents,
-        capacity = excluded.capacity,
-        sold = excluded.sold
-    `,
-      )
-      .run(
-        tier.id,
-        tier.eventId,
-        tier.name,
-        tier.priceCents,
-        tier.capacity,
-        tier.capacity - tier.available,
-      );
+    this.#database.prepare(SQL.UPSERT_TIER).run(...tierParams(tier));
     this.#store.events.get(tier.eventId)?.tiers.set(tier.id, tier);
     return tier;
   }
@@ -208,13 +98,9 @@ export class SQLiteRepository {
     const tier = await this.getTier(eventId, tierId);
     if (!tier) return false;
     const result = this.#database
-      .prepare(
-        "UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity",
-      )
+      .prepare(SQL.RESERVE_SEATS)
       .run(quantity, tierId, quantity);
-    const row = this.#database
-      .prepare("SELECT capacity, sold FROM ticket_tiers WHERE id = ?")
-      .get(tierId);
+    const row = this.#database.prepare(SQL.TIER_AVAILABILITY).get(tierId);
     if (row) tier.available = row.capacity - row.sold;
     return result.changes === 1;
   }
@@ -223,16 +109,12 @@ export class SQLiteRepository {
     const tier = await this.getTier(eventId, tierId);
     if (!tier) throw new DomainError("NOT_FOUND", "Ticket tier not found");
     const result = this.#database
-      .prepare(
-        "UPDATE ticket_tiers SET sold = sold - ? WHERE id = ? AND sold >= ?",
-      )
+      .prepare(SQL.RELEASE_SEATS)
       .run(quantity, tierId, quantity);
     if (result.changes !== 1) {
       throw new DomainError("INVALID_STATE", "Waitlist seats were not reserved");
     }
-    const row = this.#database
-      .prepare("SELECT capacity, sold FROM ticket_tiers WHERE id = ?")
-      .get(tierId);
+    const row = this.#database.prepare(SQL.TIER_AVAILABILITY).get(tierId);
     if (row) tier.available = row.capacity - row.sold;
   }
 
@@ -246,31 +128,20 @@ export class SQLiteRepository {
     this.#database.exec("BEGIN");
     try {
       const existingBooking = this.#database
-        .prepare("SELECT id, status FROM bookings WHERE id = ?")
+        .prepare(SQL.BOOKING_STATUS_BY_ID)
         .get(booking.id);
       isNewBooking = !existingBooking;
-      releasesSeats = Boolean(
-        existingBooking &&
-        (
-          (["pending", "paid", "CONFIRMED"].includes(existingBooking.status) &&
-            ["cancelled", "refunded", "CANCELLED"].includes(booking.status)) ||
-          booking.seatsNeedRelease === true
-        ),
-      );
+      releasesSeats = shouldReleaseSeatsOnSave(existingBooking, booking);
       if (isNewBooking && !booking.seatsAlreadyHeld) {
         const reservation = this.#database
-          .prepare(
-            "UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity",
-          )
+          .prepare(SQL.RESERVE_SEATS)
           .run(booking.quantity, tier.id, booking.quantity);
         if (reservation.changes !== 1) {
           throw new DomainError("SOLD_OUT", "Not enough seats available");
         }
       } else if (releasesSeats) {
         const release = this.#database
-          .prepare(
-            "UPDATE ticket_tiers SET sold = sold - ? WHERE id = ? AND sold >= ?",
-          )
+          .prepare(SQL.RELEASE_SEATS)
           .run(booking.quantity, tier.id, booking.quantity);
         if (release.changes !== 1) {
           throw new DomainError(
@@ -280,133 +151,64 @@ export class SQLiteRepository {
         }
       }
       this.#database
-        .prepare(
-          `
-        INSERT INTO users (id, name, role)
-        VALUES (?, ?, 'attendee')
-        ON CONFLICT(id) DO NOTHING
-      `,
-        )
+        .prepare(SQL.ENSURE_ATTENDEE_USER)
         .run(booking.userId, booking.userId);
       this.#database
-        .prepare(
-          `
-        INSERT INTO bookings (
-          id, user_id, tier_id, reference, quantity, amount_cents, status,
-          created_at, expires_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          user_id = excluded.user_id,
-          tier_id = excluded.tier_id,
-          reference = excluded.reference,
-          quantity = excluded.quantity,
-          amount_cents = excluded.amount_cents,
-          status = excluded.status,
-          created_at = excluded.created_at,
-          expires_at = excluded.expires_at
-      `,
-        )
-        .run(
-          booking.id,
-          booking.userId,
-          booking.tierId,
-          booking.reference,
-          booking.quantity,
-          booking.amountCents ?? booking.priceCents,
-          booking.status,
-          booking.createdAt ?? new Date().toISOString(),
-          booking.expiresAt ?? null,
-        );
+        .prepare(SQL.UPSERT_BOOKING)
+        .run(...bookingParams(booking));
       this.#database.exec("COMMIT");
     } catch (error) {
       this.#database.exec("ROLLBACK");
       throw error;
     }
 
-    if (isNewBooking && !booking.seatsAlreadyHeld) {
-      tier.available -= booking.quantity;
-    }
-    if (releasesSeats) tier.available += booking.quantity;
-    delete booking.seatsNeedRelease;
-    this.#store.bookingsByReference.set(booking.reference, booking);
-    return booking;
+    return applyBookingToStore(this.#store, tier, booking, {
+      isNewBooking,
+      releasesSeats,
+    });
   }
 
-  async cancelBookingQuantity(
-    reference,
-    quantity,
-    { expectedStatus, finalStatus, remainingAmountCents },
-  ) {
+  async cancelBookingQuantity(reference, quantity, options) {
     let updatedRow;
     this.#database.exec("BEGIN");
     try {
-      const current = this.#database.prepare(`
-        SELECT id, tier_id, quantity, amount_cents, status
-        FROM bookings WHERE reference = ?
-      `).get(reference);
-      if (!current || current.status !== expectedStatus || quantity > current.quantity) {
+      const current = this.#database
+        .prepare(SQL.BOOKING_FOR_CANCEL)
+        .get(reference);
+      const plan = computeCancelPlan(current, quantity, options);
+      if (!plan) {
         this.#database.exec("ROLLBACK");
         return false;
       }
 
-      const remainingQuantity = current.quantity - quantity;
-      const status = remainingQuantity === 0 ? finalStatus : current.status;
-      const nextQuantity = remainingQuantity === 0
-        ? current.quantity
-        : remainingQuantity;
-      const nextAmount = remainingQuantity === 0
-        ? current.amount_cents
-        : remainingAmountCents;
-      const bookingUpdate = this.#database.prepare(`
-        UPDATE bookings
-        SET quantity = ?, amount_cents = ?, status = ?
-        WHERE reference = ? AND status = ? AND quantity = ?
-      `).run(
-        nextQuantity,
-        nextAmount,
-        status,
-        reference,
-        current.status,
-        current.quantity,
-      );
+      const bookingUpdate = this.#database
+        .prepare(SQL.UPDATE_CANCELLED_BOOKING)
+        .run(
+          plan.nextQuantity,
+          plan.nextAmount,
+          plan.status,
+          reference,
+          current.status,
+          current.quantity,
+        );
       if (bookingUpdate.changes !== 1) {
         this.#database.exec("ROLLBACK");
         return false;
       }
-      const seatUpdate = this.#database.prepare(`
-        UPDATE ticket_tiers SET sold = sold - ?
-        WHERE id = ? AND sold >= ?
-      `).run(quantity, current.tier_id, quantity);
+      const seatUpdate = this.#database
+        .prepare(SQL.RELEASE_SEATS)
+        .run(quantity, current.tier_id, quantity);
       if (seatUpdate.changes !== 1) {
         throw new DomainError("INVALID_STATE", "Booking seats were not reserved");
       }
-      updatedRow = {
-        ...current,
-        quantity: nextQuantity,
-        amount_cents: nextAmount,
-        status,
-      };
+      updatedRow = plan.updatedRow;
       this.#database.exec("COMMIT");
     } catch (error) {
       this.#database.exec("ROLLBACK");
       throw error;
     }
 
-    let tier;
-    for (const event of this.#store.events.values()) {
-      tier = event.tiers.get(updatedRow.tier_id);
-      if (tier) break;
-    }
-    if (tier) tier.available += quantity;
-    const booking = this.#store.bookingsByReference.get(reference);
-    if (booking) {
-      booking.quantity = updatedRow.quantity;
-      booking.amountCents = updatedRow.amount_cents;
-      booking.priceCents = updatedRow.amount_cents;
-      booking.status = updatedRow.status;
-      booking.cancelledQuantity = quantity;
-    }
+    applyCancelToStore(this.#store, reference, quantity, updatedRow);
     return true;
   }
 
@@ -427,12 +229,7 @@ export class SQLiteRepository {
 
   async getBooking(reference) {
     const row = this.#database
-      .prepare(`
-        SELECT bookings.*, ticket_tiers.event_id
-        FROM bookings
-        JOIN ticket_tiers ON ticket_tiers.id = bookings.tier_id
-        WHERE bookings.reference = ?
-      `)
+      .prepare(SQL.BOOKING_BY_REFERENCE)
       .get(reference);
     if (!row) return undefined;
     const booking = bookingFromRow(row);
@@ -446,68 +243,76 @@ export class SQLiteRepository {
 
   async checkInBooking(reference, checkedInAt, checkedInBy) {
     const result = this.#database
-      .prepare(`
-        UPDATE bookings
-        SET status = 'checked_in', checked_in_at = ?, checked_in_by = ?
-        WHERE reference = ? AND status IN ('paid', 'CONFIRMED')
-          AND checked_in_at IS NULL
-      `)
+      .prepare(SQL.CHECK_IN_BOOKING)
       .run(checkedInAt, checkedInBy ?? null, reference);
-    const booking = this.#store.bookingsByReference.get(reference);
-    if (result.changes === 1 && booking) {
-      booking.status = "checked_in";
-      booking.checkedInAt = checkedInAt;
-      if (checkedInBy) booking.checkedInBy = checkedInBy;
-    }
+    const updated = result.changes === 1;
+    applyCheckInToStore(this.#store, reference, checkedInAt, checkedInBy, updated);
     const row = this.#database
-      .prepare("SELECT checked_in_at FROM bookings WHERE reference = ?")
+      .prepare(SQL.BOOKING_CHECKED_IN_AT)
       .get(reference);
     return {
-      checkedIn: result.changes === 1,
+      checkedIn: updated,
       checkedInAt: row?.checked_in_at,
     };
   }
 
   async addNotification(notification) {
-    this.#database.prepare(`
-      INSERT INTO notifications (id, user_id, type, title, message, href, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      notification.id,
-      notification.userId,
-      notification.type,
-      notification.title,
-      notification.message,
-      notification.href,
-      notification.createdAt,
-    );
+    this.#database
+      .prepare(SQL.ADD_NOTIFICATION)
+      .run(
+        notification.id,
+        notification.userId,
+        notification.type,
+        notification.title,
+        notification.message,
+        notification.href,
+        notification.createdAt,
+      );
     return notification;
   }
 
   async listNotifications(userId) {
-    return this.#database.prepare(`
-      SELECT id, user_id AS userId, type, title, message, href,
-        created_at AS createdAt, read_at AS readAt
-      FROM notifications
-      WHERE user_id = ?
-      ORDER BY created_at DESC
-      LIMIT 100
-    `).all(userId);
+    return this.#database
+      .prepare(SQL.LIST_NOTIFICATIONS)
+      .all(userId)
+      .map(notificationFromRow);
   }
 
   async markNotificationRead(userId, notificationId, readAt) {
-    const result = this.#database.prepare(`
-      UPDATE notifications SET read_at = COALESCE(read_at, ?)
-      WHERE id = ? AND user_id = ?
-    `).run(readAt, notificationId, userId);
+    const result = this.#database
+      .prepare(SQL.MARK_NOTIFICATION_READ)
+      .run(readAt, notificationId, userId);
     return result.changes === 1;
   }
 
   async markAllNotificationsRead(userId, readAt) {
-    this.#database.prepare(`
-      UPDATE notifications SET read_at = COALESCE(read_at, ?)
-      WHERE user_id = ?
-    `).run(readAt, userId);
+    this.#database
+      .prepare(SQL.MARK_ALL_NOTIFICATIONS_READ)
+      .run(readAt, userId);
+  }
+
+  async saveWaitlistEntry(entry) {
+    this.#database
+      .prepare(SQL.ENSURE_ATTENDEE_USER)
+      .run(entry.userId, entry.userId);
+    this.#database
+      .prepare(SQL.UPSERT_WAITLIST_ENTRY)
+      .run(...waitlistEntryParams(entry));
+    this.#store.waitlistEntries ??= new Map();
+    this.#store.waitlistEntries.set(entry.id, entry);
+    return entry;
+  }
+
+  async saveWaitlistOffer(offer) {
+    this.#database
+      .prepare(SQL.ENSURE_ATTENDEE_USER)
+      .run(offer.userId, offer.userId);
+    this.#database
+      .prepare(SQL.UPSERT_WAITLIST_OFFER)
+      .run(...waitlistOfferParams(offer));
+    this.#store.waitlistOffers ??= new Map();
+    this.#store.waitlistOffers.set(offer.id, offer);
+    return offer;
   }
 
   get domainStore() {

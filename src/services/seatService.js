@@ -64,6 +64,8 @@ export async function expireAndOffer({
       const entry = store.waitlistEntries?.get(offer.entryId);
       if (entry) entry.status = "EXPIRED";
       offers.set(offerId, offer);
+      await repository.saveWaitlistOffer?.(offer);
+      if (entry) await repository.saveWaitlistEntry?.(entry);
       await createNotification(repository, {
         userId: offer.userId,
         type: "waitlist_offer_expired",
@@ -120,6 +122,8 @@ export async function expireAndOffer({
       offers.set(offer.id, offer);
       createdOffers.push(offer);
       entry.status = "OFFERED";
+      await repository.saveWaitlistEntry?.(entry);
+      await repository.saveWaitlistOffer?.(offer);
       await createNotification(repository, {
         userId: entry.userId,
         type: "waitlist_offer",

@@ -39,7 +39,15 @@ export async function joinWaitlistService(
     throw new DomainError("NOT_SOLD_OUT", "The tier still has seats available");
   }
   const waitlist = getWaitlist(repository.domainStore, eventId, tierId);
-  if (waitlist.some((entry) => entry.userId === userId)) {
+  const alreadyActive =
+    waitlist.some((entry) => entry.userId === userId) ||
+    [...(repository.domainStore.waitlistEntries?.values() ?? [])].some(
+      (entry) =>
+        entry.tierId === tierId &&
+        entry.userId === userId &&
+        ["WAITING", "OFFERED"].includes(entry.status),
+    );
+  if (alreadyActive) {
     throw new DomainError("ALREADY_ON_WAITLIST", "You are already on the waitlist");
   }
   const entry = {
@@ -50,10 +58,12 @@ export async function joinWaitlistService(
     quantity,
     requestedQuantity: quantity,
     status: "WAITING",
+    createdAt: clock.now().toISOString(),
   };
   repository.domainStore.waitlistEntries ??= new Map();
   repository.domainStore.waitlistEntries.set(entry.id, entry);
   waitlist.push(entry);
+  await repository.saveWaitlistEntry?.(entry);
   await createNotification(repository, {
     userId,
     type: "waitlist_joined",
@@ -128,8 +138,17 @@ export async function cancelWaitlistService(
     (item) => item.entryId === entry.id && item.status === "offered",
   );
   entry.status = "CANCELLED";
+  await repository.saveWaitlistEntry?.(entry);
   if (offer) {
     offer.status = "cancelled";
+    await repository.saveWaitlistOffer?.(offer);
+    if (repository.atomicReservations) {
+      await repository.releaseWaitlistSeats(
+        entry.eventId,
+        entry.tierId,
+        offer.quantity,
+      );
+    }
     await releaseSeats({
       repository,
       eventId: entry.eventId,
@@ -225,6 +244,8 @@ export async function acceptOfferService(
   offer.status = "accepted";
   offer.bookingReference = booking.reference;
   if (entry) entry.status = "ACCEPTED";
+  await repository.saveWaitlistOffer?.(offer);
+  if (entry) await repository.saveWaitlistEntry?.(entry);
   tier.available += offer.quantity - quantity;
   await createNotification(repository, {
     userId,
