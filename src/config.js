@@ -7,8 +7,17 @@ function readPort(environment) {
   return port;
 }
 
+function readOptionalEnv(environment, name) {
+  const value = environment[name]?.trim();
+  return value ? value : undefined;
+}
+
 export function getConfig(environment = process.env) {
-  return { port: readPort(environment) };
+  return {
+    port: readPort(environment),
+    tursoUrl: readOptionalEnv(environment, 'TURSO_DATABASE_URL'),
+    tursoAuthToken: readOptionalEnv(environment, 'TURSO_AUTH_TOKEN'),
+  };
 }
 
 export const config = getConfig();
