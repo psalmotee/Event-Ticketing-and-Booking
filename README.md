@@ -7,7 +7,7 @@ The project progresses through twelve implementation stages. Builds 1–9 follow
 ## Live Demo & Media
 
 - **Live URL:** https://event-ticketing-and-booking.onrender.com
-- **Demo Video:** [Watch walkthrough video](docs/media/demo-video/event-ticketing-and-booking.mp4)
+- **Demo Video:** [Watch walkthrough video]([docs/media/demo-video/event-ticketing-and-booking.mp4](https://drive.google.com/file/d/1b4kEg6mTIL7l-ls5zRDUOcgli42jm4ts/view?usp=sharing))
 
 ### Screenshots
 
