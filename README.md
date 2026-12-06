@@ -6,18 +6,21 @@ The project progresses through twelve implementation stages. Builds 1–9 follow
 
 ## Live Demo & Media
 
-- **Live URL:** `https://event-ticketing-and-booking.onrender.com`
-- **Demo Video:** `[Watch walkthrough video](https://your-video-link-here)`
+- **Live URL:** https://event-ticketing-and-booking.onrender.com
+- **Demo Video:** [Watch walkthrough video](docs/media/demo-video/event-ticketing-and-booking.mp4)
 
 ### Screenshots
 
-> Add your screenshots to `docs/media/` (or link your hosted images) and update the paths below.
-
 | View | Preview |
 |---|---|
-| Event Discovery & Mobile Sidebar | `![Event Discovery](docs/media/screenshot-home.png)` |
-| My Tickets, Individual QR & Sharing | `![My Tickets](docs/media/screenshot-tickets.png)` |
-| Staff QR Check-in | `![Staff Check-in](docs/media/screenshot-checkin.png)` |
+| Event Discovery | ![Event Discovery](docs/media/screenshot/Event-discovery.png) |
+| My Tickets | ![My Tickets](docs/media/screenshot/My-Tickets.png) |
+| Individual QR & Sharing | ![My Tickets](docs/media/screenshot/Individual-QR-&-Sharing.png) |
+| QR Check-in Code | ![Staff Check-in](docs/media/screenshot/QR-Check-in.png) |
+| Waitlist Page| ![My Tickets](docs/media/screenshot/Waitlist.png) |
+| Organizer Page | ![My Tickets](docs/media/screenshot/organizer-page.png) |
+| Staff Page | ![My Tickets](docs/media/screenshot/Staff-page.png) |
+| Mobile Sidebar | ![My Tickets](docs/media/screenshot/Mobile-Sidebar.jpg) |
 
 ## Table of Contents
 
