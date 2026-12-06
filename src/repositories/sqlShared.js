@@ -77,6 +77,83 @@ export const SQL = {
     JOIN ticket_tiers ON ticket_tiers.id = bookings.tier_id
     WHERE bookings.reference = ?
   `,
+  TICKETS_FOR_BOOKING: `
+    SELECT * FROM tickets WHERE booking_reference = ? ORDER BY position
+  `,
+  TICKET_BY_ID: "SELECT * FROM tickets WHERE id = ?",
+  TICKET_BY_CODE: "SELECT * FROM tickets WHERE code = ?",
+  TICKET_SHARE_TOKEN: `
+    SELECT share_token FROM tickets
+    WHERE id = ? AND booking_reference = ? AND status = 'paid'
+  `,
+  SET_TICKET_SHARE_TOKEN: `
+    UPDATE tickets SET share_token = ?
+    WHERE id = ? AND booking_reference = ? AND status = 'paid'
+      AND share_token IS NULL
+  `,
+  PUBLIC_TICKET_BY_SHARE_TOKEN: `
+    SELECT tickets.*, events.title AS event_title,
+      events.starts_at AS event_date,
+      COALESCE(events.venue, events.city) AS event_venue,
+      ticket_tiers.name AS tier_name
+    FROM tickets
+    JOIN bookings ON bookings.reference = tickets.booking_reference
+    JOIN ticket_tiers ON ticket_tiers.id = bookings.tier_id
+    JOIN events ON events.id = ticket_tiers.event_id
+    WHERE tickets.share_token = ? AND tickets.status = 'paid'
+  `,
+  INSERT_TICKET: `
+    INSERT OR IGNORE INTO tickets (
+      id, booking_reference, position, code, attendee_name, status
+    ) VALUES (?, ?, ?, ?, NULL, ?)
+  `,
+  UPDATE_PENDING_TICKETS:
+    "UPDATE tickets SET status = ? WHERE booking_reference = ? AND status = 'pending'",
+  UPDATE_ACTIVE_TICKETS:
+    "UPDATE tickets SET status = ? WHERE booking_reference = ? AND status IN ('pending', 'paid')",
+  CANCEL_BOOKING_TICKETS: `
+    UPDATE tickets SET status = ?
+    WHERE id IN (
+      SELECT id FROM tickets
+      WHERE booking_reference = ? AND status IN ('pending', 'paid')
+      ORDER BY position
+      LIMIT ?
+    )
+  `,
+  UPDATE_TICKET_ATTENDEE:
+    `UPDATE tickets
+    SET attendee_name = ?, attendee_email = ?, attendee_phone = ?
+    WHERE id = ? AND booking_reference = ? AND status IN ('pending', 'paid')
+      AND checked_in_at IS NULL`,
+  INSERT_TICKET_ATTENDEE_HISTORY: `
+    INSERT INTO ticket_attendee_history (
+      id, ticket_id, changed_by_user_id,
+      previous_name, previous_email, previous_phone,
+      new_name, new_email, new_phone, changed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `,
+  TICKET_ATTENDEE_HISTORY: `
+    SELECT id, ticket_id, changed_by_user_id,
+      previous_name, previous_email, previous_phone,
+      new_name, new_email, new_phone, changed_at
+    FROM ticket_attendee_history
+    WHERE ticket_id = ?
+    ORDER BY changed_at, id
+  `,
+  CHECK_IN_TICKET: `
+    UPDATE tickets
+    SET checked_in_at = ?, checked_in_by = ?
+    WHERE id = ? AND status = 'paid' AND checked_in_at IS NULL
+  `,
+  TICKET_CHECKED_IN_AT: "SELECT checked_in_at FROM tickets WHERE id = ?",
+  MARK_BOOKING_CHECKED_IN: `
+    UPDATE bookings SET status = 'checked_in', checked_in_at = ?, checked_in_by = ?
+    WHERE reference = ? AND status = 'paid'
+      AND NOT EXISTS (
+        SELECT 1 FROM tickets
+        WHERE booking_reference = ? AND status = 'paid' AND checked_in_at IS NULL
+      )
+  `,
   CHECK_IN_BOOKING: `
     UPDATE bookings
     SET status = 'checked_in', checked_in_at = ?, checked_in_by = ?
@@ -132,6 +209,45 @@ export const SQL = {
       booking_reference = excluded.booking_reference
   `,
 };
+
+export function ticketFromRow(row) {
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    bookingReference: row.booking_reference,
+    position: row.position,
+    code: row.code,
+    attendeeName: row.attendee_name ?? undefined,
+    attendeeEmail: row.attendee_email ?? undefined,
+    attendeePhone: row.attendee_phone ?? undefined,
+    status: row.status,
+    checkedInAt: row.checked_in_at ?? undefined,
+    checkedInBy: row.checked_in_by ?? undefined,
+  };
+}
+
+export function ticketAttendeeHistoryFromRow(row) {
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    ticketId: row.ticket_id,
+    changedByUserId: row.changed_by_user_id,
+    previousName: row.previous_name ?? undefined,
+    previousEmail: row.previous_email ?? undefined,
+    previousPhone: row.previous_phone ?? undefined,
+    newName: row.new_name ?? undefined,
+    newEmail: row.new_email ?? undefined,
+    newPhone: row.new_phone ?? undefined,
+    changedAt: row.changed_at,
+  };
+}
+
+export function ticketStatusForBooking(status) {
+  if (["paid", "CONFIRMED", "checked_in"].includes(status)) return "paid";
+  if (status === "CANCELLED") return "cancelled";
+  if (status === "REFUNDED") return "refunded";
+  return status;
+}
 
 export function eventFromRow(row) {
   const event = {

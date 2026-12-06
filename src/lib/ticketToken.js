@@ -61,8 +61,14 @@ function normalizeReference(value) {
 }
 
 export function signTicketToken(value, explicitSecret, issuedAt) {
+  const ticketId = typeof value?.ticketId === "string"
+    ? value.ticketId
+    : undefined;
   const reference = normalizeReference(value);
-  if (typeof reference !== "string" || reference.trim() === "") {
+  if (
+    (!ticketId || ticketId.trim() === "")
+    && (typeof reference !== "string" || reference.trim() === "")
+  ) {
     throw new TypeError("A booking reference is required");
   }
   const iat =
@@ -73,7 +79,9 @@ export function signTicketToken(value, explicitSecret, issuedAt) {
     throw new TypeError("Issued-at time must be a non-negative integer");
   }
   const secret = getSecret(explicitSecret);
-  const payload = { reference: reference.trim(), iat };
+  const payload = ticketId
+    ? { ticketId: ticketId.trim(), iat }
+    : { reference: reference.trim(), iat };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const signature = createHmac("sha256", secret)
     .update(encodedPayload)
@@ -109,7 +117,7 @@ export function verifyTicketToken(token, explicitSecret) {
   try {
     const payload = JSON.parse(payloadBuffer.toString("utf8"));
     if (
-      typeof payload.reference !== "string" ||
+      (typeof payload.reference !== "string" && typeof payload.ticketId !== "string") ||
       !Number.isSafeInteger(payload.iat) ||
       payload.iat < 0
     ) {

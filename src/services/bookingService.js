@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   bookTickets,
   createBookingDraft,
@@ -236,22 +237,206 @@ export async function listBookingsService(repository, userId) {
 export async function listAttendeeBookingsService(repository, userId) {
   const bookings = await listBookingsService(repository, userId);
   return Promise.all(bookings.map(async (booking) => {
+    await repository.ensureTicketsForBooking?.(booking);
     const event = await repository.getEvent(booking.eventId);
     const tier = await repository.getTier(booking.eventId, booking.tierId);
     const expiresAt = booking.expiresAt ?? new Date(
       new Date(booking.createdAt).getTime() + HOLD_TIME_MS,
     ).toISOString();
     const paid = ["paid", "checked_in", "CONFIRMED"].includes(booking.status);
+    const tickets = await repository.getTicketsForBooking?.(booking.reference) ?? [];
+    const ticketDetails = await Promise.all(tickets.map(async (ticket) => {
+      const ticketPaid = ticket.status === "paid";
+      return {
+        ...ticket,
+        attendeeHistory: (await repository.getTicketAttendeeHistory?.(ticket.id)) ?? [],
+        eventTitle: event?.title ?? event?.name ?? "Event",
+        eventDate: event?.date,
+        eventVenue: event?.venue ?? event?.city,
+        tierName: tier?.name ?? "Ticket tier",
+        ticketCode: formatTicketCode(ticket.code),
+        ticketToken: ticketPaid ? signTicketToken(ticket.code, undefined, 0) : null,
+        checkInStatus: ticket.checkedInAt ? "checked_in" : "not_checked_in",
+      };
+    }));
+    const firstPaidTicket = ticketDetails.find((ticket) => ticket.ticketToken);
     return {
       ...booking,
       eventTitle: event?.title ?? event?.name ?? "Event",
       eventDate: event?.date,
+      eventVenue: event?.venue ?? event?.city,
       tierName: tier?.name ?? "Ticket tier",
-      ticketToken: paid ? signTicketToken(booking.reference) : null,
-      ticketCode: paid ? formatTicketCode(booking.reference) : null,
+      tickets: ticketDetails,
+      ticketToken: paid ? firstPaidTicket?.ticketToken ?? signTicketToken(booking.reference) : null,
+      ticketCode: paid ? firstPaidTicket?.ticketCode ?? formatTicketCode(booking.reference) : null,
       expiresAt,
     };
   }));
+}
+
+export async function updateTicketAttendeeService(
+  repository,
+  userId,
+  reference,
+  ticketId,
+  attendeeDetails,
+) {
+  const booking = await ownedBooking(repository, userId, reference);
+  const tickets = await repository.getTicketsForBooking(booking.reference);
+  const ticket = tickets.find((entry) => entry.id === ticketId);
+  if (!ticket) throw new DomainError("NOT_FOUND", "Ticket not found");
+  if (
+    !["pending", "paid"].includes(ticket.status)
+    || ticket.checkedInAt
+    || !["pending", "paid", "CONFIRMED"].includes(booking.status)
+  ) {
+    throw new DomainError(
+      "INVALID_STATE",
+      "Only active, unchecked tickets can be reassigned",
+    );
+  }
+  const details = normalizeTicketAttendeeDetails(attendeeDetails);
+  const updatedDetails = {
+    attendeeName: ticket.attendeeName,
+    attendeeEmail: ticket.attendeeEmail,
+    attendeePhone: ticket.attendeePhone,
+    ...details,
+  };
+  const updated = await repository.updateTicketAttendeeDetails(
+    ticket.id,
+    booking.reference,
+    updatedDetails,
+    booking.userId,
+    clock.now().toISOString(),
+  );
+  if (!updated) {
+    const current = await repository.getTicketById(ticket.id);
+    if (!current) throw new DomainError("NOT_FOUND", "Ticket not found");
+    throw new DomainError(
+      "INVALID_STATE",
+      "This ticket can no longer be reassigned",
+    );
+  }
+  return {
+    ...(await repository.getTicketById(ticket.id)),
+    attendeeHistory: await repository.getTicketAttendeeHistory(ticket.id),
+  };
+}
+
+function normalizeTicketAttendeeDetails(value) {
+  const details = typeof value === "string" ? { attendeeName: value } : value;
+  const fields = ["attendeeName", "attendeeEmail", "attendeePhone"];
+  if (!details || typeof details !== "object" || Array.isArray(details)) {
+    throw new DomainError("VALIDATION", "Attendee details must be an object");
+  }
+  const provided = fields.filter((field) => Object.hasOwn(details, field));
+  if (!provided.length) {
+    throw new DomainError("VALIDATION", "Provide at least one attendee detail");
+  }
+  const limits = {
+    attendeeName: 100,
+    attendeeEmail: 254,
+    attendeePhone: 32,
+  };
+  const normalized = {};
+  for (const field of provided) {
+    const fieldValue = details[field];
+    if (typeof fieldValue !== "string") {
+      throw new DomainError("VALIDATION", `${field} must be a string`);
+    }
+    const fieldText = fieldValue.trim();
+    if (fieldText.length > limits[field]) {
+      throw new DomainError(
+        "VALIDATION",
+        `${field} must be ${limits[field]} characters or fewer`,
+      );
+    }
+    if (
+      field === "attendeeEmail"
+      && fieldText
+      && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fieldText)
+    ) {
+      throw new DomainError("VALIDATION", "Enter a valid attendee email address");
+    }
+    if (
+      field === "attendeePhone"
+      && fieldText
+      && (!/^[+0-9().\-\s]+$/.test(fieldText) || !/\d/.test(fieldText))
+    ) {
+      throw new DomainError("VALIDATION", "Enter a valid attendee phone number");
+    }
+    normalized[field] = fieldText || undefined;
+  }
+  return normalized;
+}
+
+export async function getTicketPdfService(
+  repository,
+  userId,
+  reference,
+  ticketId,
+) {
+  const booking = await ownedBooking(repository, userId, reference);
+  const ticket = (await repository.getTicketsForBooking(booking.reference))
+    .find((entry) => entry.id === ticketId);
+  if (!ticket) throw new DomainError("NOT_FOUND", "Ticket not found");
+  const event = await repository.getEvent(booking.eventId);
+  const tier = await repository.getTier(booking.eventId, booking.tierId);
+  return {
+    eventName: event?.title ?? event?.name ?? "Event",
+    eventDate: event?.date ?? null,
+    eventVenue: event?.venue ?? event?.city ?? "Venue unavailable",
+    ticketType: tier?.name ?? "Ticket tier",
+    ticketCode: formatTicketCode(ticket.code),
+    attendeeName: ticket.attendeeName ?? null,
+    status: ticket.status,
+    checkInStatus: ticket.checkedInAt ? "checked_in" : "not_checked_in",
+  };
+}
+
+export async function createTicketShareLinkService(
+  repository,
+  userId,
+  reference,
+  ticketId,
+) {
+  const booking = await ownedBooking(repository, userId, reference);
+  const ticket = (await repository.getTicketsForBooking(booking.reference))
+    .find((entry) => entry.id === ticketId);
+  if (!ticket) throw new DomainError("NOT_FOUND", "Ticket not found");
+  if (ticket.status !== "paid") {
+    throw new DomainError("INVALID_STATE", "Only paid tickets can be shared");
+  }
+  const candidateToken = randomBytes(32).toString("base64url");
+  const token = await repository.getOrCreateTicketShareToken(
+    ticket.id,
+    booking.reference,
+    candidateToken,
+  );
+  if (!token) {
+    throw new DomainError("INVALID_STATE", "Ticket is no longer available to share");
+  }
+  return { token };
+}
+
+export async function getPublicTicketService(repository, token) {
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    throw new DomainError("NOT_FOUND", "Ticket not found");
+  }
+  const ticket = await repository.getTicketByShareToken(token);
+  if (!ticket || ticket.status !== "paid") {
+    throw new DomainError("NOT_FOUND", "Ticket not found");
+  }
+  return {
+    eventName: ticket.eventTitle ?? "Event",
+    eventDate: ticket.eventDate,
+    eventVenue: ticket.eventVenue,
+    ticketType: ticket.tierName ?? "Ticket tier",
+    ticketCode: formatTicketCode(ticket.code),
+    attendeeName: ticket.attendeeName ?? null,
+    status: ticket.status,
+    checkInStatus: ticket.checkedInAt ? "checked_in" : "not_checked_in",
+  };
 }
 
 export async function listOrganizerBookingsService(repository, organizerId) {
@@ -284,27 +469,36 @@ export async function listOrganizerBookingsService(repository, organizerId) {
 }
 
 export async function listStaffCheckinsService(repository) {
-  const checkedIn = (await repository.listBookings())
-    .filter((booking) => booking.status === "checked_in" || booking.checkedInAt);
-  return Promise.all(checkedIn.map(async (booking) => {
+  const bookings = await repository.listBookings();
+  const checkins = await Promise.all(bookings.map(async (booking) => {
     const event = await repository.getEvent(booking.eventId);
     const tier = await repository.getTier(booking.eventId, booking.tierId);
     const attendee = await repository.getUserById(booking.userId);
-    const staff = booking.checkedInBy
-      ? await repository.getUserById(booking.checkedInBy)
-      : undefined;
-    return {
-      reference: booking.reference,
-      ticketCode: formatTicketCode(booking.reference),
-      eventTitle: event?.title ?? event?.name ?? "Event",
-      tierName: tier?.name ?? "Ticket tier",
-      attendeeName: attendee?.name ?? "Attendee",
-      attendeeEmail: attendee?.email,
-      quantity: booking.quantity,
-      checkedInAt: booking.checkedInAt,
-      checkedInBy: staff?.name ?? "Staff",
-    };
-  })).then((rows) => rows.sort(
+    const tickets = await repository.getTicketsForBooking?.(booking.reference) ?? [];
+    const checkedInTickets = tickets.filter((ticket) => ticket.checkedInAt);
+    if (checkedInTickets.length) {
+      return Promise.all(checkedInTickets.map(async (ticket) => {
+        const staff = ticket.checkedInBy
+          ? await repository.getUserById(ticket.checkedInBy)
+          : undefined;
+        return {
+          reference: booking.reference,
+          ticketId: ticket.id,
+          checkedInById: ticket.checkedInBy,
+          ticketCode: formatTicketCode(ticket.code),
+          eventTitle: event?.title ?? event?.name ?? "Event",
+          tierName: tier?.name ?? "Ticket tier",
+          attendeeName: ticket.attendeeName ?? attendee?.name ?? "Attendee",
+          attendeeEmail: ticket.attendeeEmail ?? attendee?.email,
+          quantity: 1,
+          checkedInAt: ticket.checkedInAt,
+          checkedInBy: staff?.name ?? "Staff",
+        };
+      }));
+    }
+    return [];
+  }));
+  return checkins.flat().sort(
     (left, right) => new Date(right.checkedInAt).getTime() - new Date(left.checkedInAt).getTime(),
-  ));
+  );
 }

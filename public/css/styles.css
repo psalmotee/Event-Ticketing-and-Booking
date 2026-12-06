@@ -652,11 +652,12 @@ select option:checked {
 .ticket-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .ticket-filter { min-height: 38px; padding: 8px 14px; color: var(--muted); background: var(--paper); border: 1px solid var(--line); border-radius: 999px; font: inherit; font-size: 0.82rem; font-weight: 800; cursor: pointer; }
 .ticket-filter[aria-pressed="true"] { color: #fff; background: var(--violet); border-color: var(--violet); }
-.ticket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.ticket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px; }
 .ticket-card,
 .waitlist-card {
   display: grid;
-  justify-items: start;
+  /* justify-items: start; */
   gap: 10px;
   padding: 20px;
   background: var(--paper);
@@ -669,6 +670,54 @@ select option:checked {
 .ticket-card h2,
 .waitlist-card h2,
 .waitlist-card h3 { margin: 0; font-size: 1.12rem; }
+.booking-summary-card {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+}
+.booking-summary__thumbnail {
+  width: calc(100% + 40px);
+  min-height: 160px;
+  height: 160px;
+  margin: -20px -20px 4px;
+  border-radius: 12px;
+}
+.booking-summary__thumbnail .event-card__category {
+  right: 8px;
+  left: 8px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.booking-summary__thumbnail .event-card__date {
+  right: 8px;
+  bottom: 8px;
+  width: 48px;
+  height: 54px;
+}
+.booking-summary__content { display: grid; gap: 6px; width: 100%; min-width: 0; }
+.booking-summary__content h2 { overflow-wrap: anywhere; }
+.booking-summary__content .muted { margin: 0; }
+.booking-summary__meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 4px 0 0;
+}
+.booking-summary__meta > div { display: grid; gap: 3px; min-width: 0; }
+.booking-summary__meta dt { color: var(--muted); font-size: 0.72rem; font-weight: 750; }
+.booking-summary__meta dd { margin: 0; overflow-wrap: anywhere; font-size: 0.85rem; font-weight: 750; }
+.booking-summary__meta code { font: inherit; }
+.booking-summary__view { align-self: start; justify-self: start; white-space: nowrap; }
+.booking-summary-card > .countdown,
+.booking-summary-card > .ticket-payment-form,
+.booking-summary__cancel,
+.individual-ticket-list { grid-column: 1 / -1; }
+.booking-summary__cancel { justify-self: start; }
+.booking-tickets__back { display: inline-flex; margin: 0 0 14px; color: var(--violet-dark); font-weight: 800; text-decoration: none; }
+.booking-tickets__back:hover { text-decoration: underline; }
 .app-modal {
   width: min(440px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
@@ -698,6 +747,58 @@ select option:checked {
 .app-modal__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .app-modal__actions .button { flex: 1 1 150px; }
 .ticket-card__details { margin: 0; font-weight: 750; }
+.individual-ticket-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+.individual-ticket { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; width: 100%; padding: 14px; background: #fafafe; border: 1px solid var(--line); border-radius: 12px; }
+.individual-ticket h3 { margin: 0; font-size: 1rem; }
+.individual-ticket .eyebrow,
+.individual-ticket .muted { margin: 0; }
+.individual-ticket .ticket-code { font-size: 0.8rem; }
+.individual-ticket__actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; margin-top: 2px; }
+.individual-ticket__actions .button { margin: 0; }
+.ticket-detail-view { display: grid; justify-items: start; gap: 10px; }
+.ticket-detail-view h3,
+.ticket-detail-view .eyebrow,
+.ticket-detail-view .muted { margin: 0; }
+.ticket-detail-dialog .app-modal__panel { max-height: calc(100vh - 32px); overflow-y: auto; }
+.ticket-detail-dialog .ticket-card__qr { display: block; width: min(220px, 65vw); height: auto; }
+.ticket-attendee-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: end; gap: 8px; width: 100%; }
+.ticket-attendee-field { display: grid; gap: 4px; color: var(--muted); font-size: 0.8rem; }
+.ticket-attendee-field input { width: 100%; min-width: 0; }
+.ticket-attendee-history { width: 100%; padding: 10px 12px; background: white; border: 1px solid var(--line); border-radius: 8px; }
+.ticket-attendee-history summary { cursor: pointer; font-weight: 750; }
+.ticket-attendee-history p { margin: 8px 0 0; overflow-wrap: anywhere; color: var(--muted); font-size: 0.82rem; }
+.ticket-share-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px; margin-top: 20px; }
+.ticket-share-options .button { display: flex; align-items: center; justify-content: center; min-height: 44px; margin: 0; text-align: center; text-decoration: none; }
+.ticket-share-dialog { overflow: auto; }
+.ticket-share-dialog .app-modal__panel { max-height: calc(100vh - 32px); overflow-y: auto; }
+.ticket-share-status { min-height: 1.2em; margin: 12px 0 0; color: var(--muted); font-size: 0.84rem; }
+.shared-ticket-page { max-width: 760px; }
+.shared-ticket {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: clamp(20px, 5vw, 36px);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+.shared-ticket .eyebrow,
+.shared-ticket h2,
+.shared-ticket p { margin: 0; }
+.shared-ticket h2 { font-size: clamp(1.4rem, 5vw, 2rem); }
+.shared-ticket__details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; width: 100%; max-width: 520px; margin: 8px 0; text-align: left; }
+.shared-ticket__details dt { color: var(--muted); font-size: 0.86rem; font-weight: 800; }
+.shared-ticket__details dd { margin: 0; overflow-wrap: anywhere; }
+.shared-ticket__qr { width: min(220px, 65vw); height: auto; }
+.shared-ticket__notice { max-width: 480px; color: var(--muted); font-size: 0.84rem; line-height: 1.5; }
+.shared-ticket-error { max-width: 560px; margin: 0 auto; padding: 24px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+.shared-ticket-error h2 { margin-top: 0; }
 .ticket-card__qr { width: 200px; height: 200px; padding: 8px; background: white; border: 1px solid var(--line); border-radius: 10px; }
 .ticket-code-label { margin: 4px 0 0; color: var(--muted); font-size: 0.8rem; font-weight: 750; }
 .ticket-code { display: inline-block; overflow-wrap: anywhere; max-width: 100%; padding: 9px 11px; color: var(--ink); background: #f7f6fc; border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.92rem; font-weight: 850; letter-spacing: 0.08em; }
@@ -972,6 +1073,13 @@ select option:checked {
   .organizer-event-card__header { flex-direction: column; }
   .organizer-booking { align-items: flex-start; flex-direction: column; }
   .organizer-booking__summary { width: 100%; justify-content: space-between; }
+  .booking-summary-card { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px; }
+  .booking-summary__thumbnail { width: calc(100% + 28px); min-height: 148px; height: 148px; margin: -14px -14px 4px; }
+  .booking-summary__meta { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .booking-summary-card > .countdown,
+  .booking-summary-card > .ticket-payment-form,
+  .booking-summary__cancel,
+  .individual-ticket-list { grid-column: 1 / -1; }
   .checkin-record { align-items: flex-start; flex-direction: column; }
   .checkin-record__details { text-align: left; }
   .booking-card { align-items: start; grid-template-columns: 1fr; }
@@ -987,6 +1095,10 @@ select option:checked {
   .header-user__identity strong { max-width: 78px; font-size: 0.78rem; }
   .header-user__role { font-size: 0.62rem; }
   .header-logout { min-height: 34px; padding: 7px 9px; font-size: 0.76rem; }
+  .booking-summary-card { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .booking-summary__thumbnail { width: calc(100% + 24px); min-height: 136px; height: 136px; margin: -12px -12px 2px; }
+  .booking-summary__meta { grid-template-columns: minmax(0, 1fr); }
+  .individual-ticket__actions .button { flex: 1 1 130px; }
   .hero { min-height: 280px; padding: 36px 22px; }
   .hero__copy { font-size: 0.92rem; }
   .filters { grid-template-columns: 1fr; }

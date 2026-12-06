@@ -1,4 +1,4 @@
-import { checkInTicket, listStaffCheckins } from "../api.js";
+import { checkInTicket, listEvents, listStaffCheckins } from "../api.js";
 import { clearSession, loadCurrentUser } from "../session.js";
 import { el } from "../ui.js";
 
@@ -8,6 +8,7 @@ const checkins = document.querySelector("#checkin-list");
 const checkinsStatus = document.querySelector("#checkin-list-status");
 const scannerVideo = document.querySelector("#scanner-video");
 const scannerStatus = document.querySelector("#scanner-status");
+const eventSelect = document.querySelector("#event-id");
 const startScannerButton = document.querySelector("#start-scanner");
 const stopScannerButton = document.querySelector("#stop-scanner");
 let cameraStream;
@@ -139,6 +140,53 @@ async function loadCheckins() {
   }
 }
 
+async function loadEvents() {
+  const events = await listEvents();
+  eventSelect.replaceChildren(
+    el("option", {
+      value: "",
+      selected: true,
+      disabled: true,
+      textContent: events.length ? "Select an event" : "No published events available",
+    }),
+    ...events.map((event) => el("option", {
+      value: event.id,
+      textContent: event.title ?? event.name,
+    })),
+  );
+  eventSelect.disabled = events.length === 0;
+}
+
+function renderCheckInResult(ticket) {
+  const eventDate = ticket.eventDate
+    ? new Intl.DateTimeFormat("en-NG", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(ticket.eventDate))
+    : "Date unavailable";
+  const checkedInAt = new Intl.DateTimeFormat("en-NG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(ticket.checkedInAt));
+  result.replaceChildren(el("article", {
+    className: "checkin-record",
+  }, [
+    el("div", {}, [
+      el("p", { className: "eyebrow", textContent: "Ticket checked in" }),
+      el("h2", { textContent: ticket.eventTitle }),
+      el("p", { className: "muted", textContent: `${eventDate} · ${ticket.eventVenue ?? "Venue unavailable"}` }),
+    ]),
+    el("div", { className: "checkin-record__details" }, [
+      el("span", { textContent: `Ticket type: ${ticket.tierName}` }),
+      el("span", { textContent: `Attendee: ${ticket.attendeeName ?? "Not provided"}` }),
+      el("code", { className: "ticket-code", textContent: ticket.ticketCode }),
+      el("span", { textContent: `Ticket status: ${ticket.ticketStatus}` }),
+      el("span", { textContent: `Check-in: ${ticket.checkInStatus.replaceAll("_", " ")}` }),
+      el("span", { textContent: `Checked in at: ${checkedInAt}` }),
+    ]),
+  ]));
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = form.querySelector('[type="submit"]');
@@ -148,14 +196,10 @@ form.addEventListener("submit", async (event) => {
   try {
     const body = await checkInTicket(
       document.querySelector("#code").value.trim(),
-      document.querySelector("#event-id").value.trim(),
+      eventSelect.value,
     );
-    result.replaceChildren(el("p", {
-      className: "success-message",
-      role: "status",
-      textContent: `Admitted ticket ${body.ticketCode ?? body.reference}.`,
-    }));
-    form.reset();
+    renderCheckInResult(body);
+    document.querySelector("#code").value = "";
     await loadCheckins();
   } catch (error) {
     result.replaceChildren(el("p", {
@@ -181,6 +225,12 @@ async function init() {
       checkinsStatus.textContent = "This page is for staff accounts.";
       checkinsStatus.className = "error";
       return;
+    }
+    try {
+      await loadEvents();
+    } catch (error) {
+      checkinsStatus.textContent = `Could not load events: ${error.message}`;
+      checkinsStatus.className = "error";
     }
     await loadCheckins();
   } catch (error) {

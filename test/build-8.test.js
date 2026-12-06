@@ -568,12 +568,17 @@ test("SQLite partial cancellation updates remaining tickets and releases selecte
       { quantity: 1 },
     );
     const booking = await repository.getBooking("REF-SQLITE-PARTIAL");
+    const tickets = await repository.getTicketsForBooking("REF-SQLITE-PARTIAL");
     const persistedTier = await repository.getTier(event.id, tier.id);
     assert.equal(cancelled.remainingQuantity, 2);
     assert.equal(booking.quantity, 2);
     assert.equal(booking.amountCents, 1000);
     assert.equal(booking.status, "paid");
     assert.equal(persistedTier.available, 1);
+    assert.equal(tickets.length, 3);
+    assert.equal(tickets.filter(
+      (ticket) => ["cancelled", "refunded"].includes(ticket.status),
+    ).length, 1);
   } finally {
     repository.close();
     rmSync(directory, { recursive: true, force: true });

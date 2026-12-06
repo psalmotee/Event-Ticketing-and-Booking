@@ -36,6 +36,21 @@ export const COLUMN_MIGRATIONS = [
     statement:
       "ALTER TABLE waitlist_entries ADD COLUMN requested_quantity INTEGER NOT NULL DEFAULT 1",
   },
+  {
+    table: "tickets",
+    column: "share_token",
+    statement: "ALTER TABLE tickets ADD COLUMN share_token TEXT",
+  },
+  {
+    table: "tickets",
+    column: "attendee_email",
+    statement: "ALTER TABLE tickets ADD COLUMN attendee_email TEXT",
+  },
+  {
+    table: "tickets",
+    column: "attendee_phone",
+    statement: "ALTER TABLE tickets ADD COLUMN attendee_phone TEXT",
+  },
 ];
 
 export function createDatabase(
@@ -61,6 +76,9 @@ export function createDatabase(
       database.exec(migration.statement);
     }
   }
+  database.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS tickets_share_token_unique_idx ON tickets(share_token)",
+  );
   return database;
 }
 
@@ -94,5 +112,8 @@ export async function createTursoClient({
       await client.execute(migration.statement);
     }
   }
+  await client.execute(
+    "CREATE UNIQUE INDEX IF NOT EXISTS tickets_share_token_unique_idx ON tickets(share_token)",
+  );
   return client;
 }

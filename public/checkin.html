@@ -27,13 +27,15 @@
         <video id="scanner-video" class="checkin-scanner" playsinline hidden aria-label="Ticket QR scanner"></video>
         <p id="scanner-status" class="form-message" role="status" aria-live="polite"></p>
         <div class="field">
+          <label for="event-id">Event</label>
+          <select id="event-id" name="eventId" required>
+            <option value="" selected disabled>Select an event</option>
+          </select>
+        </div>
+        <div class="field">
           <label for="code">Ticket code</label>
           <textarea id="code" name="code" rows="4" required></textarea>
           <p class="field-hint">Enter the short code printed on the ticket, or scan its QR code.</p>
-        </div>
-        <div class="field">
-          <label for="event-id">Event ID (optional)</label>
-          <input id="event-id" name="eventId" type="text">
         </div>
         <button class="button" type="submit">Check in</button>
       </form>

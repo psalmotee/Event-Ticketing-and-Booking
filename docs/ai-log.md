@@ -91,8 +91,16 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 
 ## Build 11
 
-### Prompt 1: Build 11
+### Prompt 1: Build 11 prompt
 
-- **What I asked:** Recommend free Node.js hosting for the project, add Turso (`@libsql/client`) persistence so data survives Render free-tier sleeps/restarts while keeping local `node:sqlite` for offline tests, and persist `waitlist_entries` and active waitlist offers across server sleeps.
-- **What came back:** Added `TursoRepository`, `createTursoClient`, `createConfiguredRepository`, shared SQL/store hydration helpers (`sqlShared.js`), `"engines": { "node": ">=22.13.0" }` in `package.json`, async Turso startup in `startServer` and `scripts/seed.js`, `waitlist_offers` and `requested_quantity` schema/migrations, waitlist persistence across `SQLiteRepository`/`TursoRepository`/`MemoryRepository`, and integration tests in `test/turso.test.js`.
-- **What was wrong (or "nothing"):** `@libsql/client` threw `TypeError` on `undefined` SQL parameters and hit `SQLITE_BUSY` when concurrent bookings and notifications wrote simultaneously; normalizing `undefined` to `null` and serializing repository writes through a write queue resolved both. `waitlist_entries` and offers were initially still in-memory only, and declining an offered waitlist seat in `cancelWaitlistService` did not call `releaseWaitlistSeats` when `atomicReservations` was enabled, preventing the next queued user from receiving the seat until fixed. Turso behavior was verified locally via `@libsql/client` `file:` databases rather than a live remote Render/Turso deployment; `test/turso.test.js`, `test/build-8.test.js`, and `npm run build` passed, while `npm test` reported 55/56 passing due to the pre-existing hardcoded `2026-12-05` date in `test/build-4.test.js`.
+- **What I asked:** Add optional Turso database support for hosted deployments while retaining local SQLite for offline development and tests. Persist waitlist entries and offers across restarts, recover FIFO queues, and cover repository configuration, concurrency, and restart behavior with tests.
+- **What came back:** Added the Turso client and repository, shared SQL helpers, asynchronous configured-repository setup for the server and seed script, and persistent waitlist state. Kept SQLite as the default, set the Node.js engine minimum to 22.13.0, and added Turso integration tests.
+- **What was wrong (or "nothing"):** Waitlist persistence needed to preserve each entry’s requested quantity and FIFO order after restart. A full `(tier_id, user_id)` unique constraint also blocked a user from rejoining after cancellation, so it was replaced with an active-entry-only index. Declining an active offer now releases held seats atomically.
+
+## Build 12
+
+### Prompt 1: Build 12 prompt
+
+- **What I asked:** Refine My Tickets and booking-ticket cards for readability: show booking cards one per row with event artwork above vertically arranged booking details and actions, and make the individual ticket card grid responsive across mobile, tablet, and desktop.
+- **What came back:** Updated the booking card CSS to stack full-width artwork, booking details, and actions in a single-column booking list. Set individual ticket cards to use responsive auto-fit columns with a width-safe 280px minimum.
+- **What was wrong (or "nothing"):** The booking cards had been laid out horizontally and the individual-ticket grid used a 220px minimum, which could make cards feel cramped. Browser checks at 375px, 768px, and 1440px showed one, two, and three ticket columns respectively, with no horizontal overflow; the CSS whitespace check passed.
