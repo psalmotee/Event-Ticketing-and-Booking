@@ -93,9 +93,9 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 
 ### Prompt 1: Build 11 prompt
 
-- **What I asked:** Add optional Turso database support for hosted deployments while retaining local SQLite for offline development and tests. Persist waitlist entries and offers across restarts, recover FIFO queues, and cover repository configuration, concurrency, and restart behavior with tests.
-- **What came back:** Added the Turso client and repository, shared SQL helpers, asynchronous configured-repository setup for the server and seed script, and persistent waitlist state. Kept SQLite as the default, set the Node.js engine minimum to 22.13.0, and added Turso integration tests.
-- **What was wrong (or "nothing"):** Waitlist persistence needed to preserve each entry’s requested quantity and FIFO order after restart. A full `(tier_id, user_id)` unique constraint also blocked a user from rejoining after cancellation, so it was replaced with an active-entry-only index. Declining an active offer now releases held seats atomically.
+- **What I asked:** Recommend free Node.js hosting, add optional Turso (`@libsql/client`) database support for Render deployments while retaining local SQLite for offline development and tests, persist `waitlist_entries` and active waitlist offers across server sleeps, and cover repository configuration, concurrency, and restart behavior with tests.
+- **What came back:** Added `TursoRepository`, `createTursoClient`, `createConfiguredRepository`, shared SQL/store helpers (`sqlShared.js`), `"engines": { "node": ">=22.13.0" }` in `package.json`, async Turso initialization in `startServer` and `scripts/seed.js`, `waitlist_offers` and `requested_quantity` schema/migrations, waitlist persistence across all repositories, and integration tests in `test/turso.test.js`.
+- **What was wrong (or "nothing"):** `@libsql/client` rejected `undefined` SQL arguments and hit `SQLITE_BUSY` under concurrent booking and notification writes until parameters were normalized to `null` and writes were serialized through `#writeQueue` with a busy timeout. A full `(tier_id, user_id)` unique constraint also blocked rejoining after cancellation, so it was replaced with an active-entry partial index, and `cancelWaitlistService` had to call `releaseWaitlistSeats` when `atomicReservations` is enabled so declining an offer passes the seat to the next person.
 
 ## Build 12
 
@@ -104,3 +104,15 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Refine My Tickets and booking-ticket cards for readability: show booking cards one per row with event artwork above vertically arranged booking details and actions, and make the individual ticket card grid responsive across mobile, tablet, and desktop.
 - **What came back:** Updated the booking card CSS to stack full-width artwork, booking details, and actions in a single-column booking list. Set individual ticket cards to use responsive auto-fit columns with a width-safe 280px minimum.
 - **What was wrong (or "nothing"):** The booking cards had been laid out horizontally and the individual-ticket grid used a 220px minimum, which could make cards feel cramped. Browser checks at 375px, 768px, and 1440px showed one, two, and three ticket columns respectively, with no horizontal overflow; the CSS whitespace check passed.
+
+### Prompt 2: Individual ticket lifecycle, sharing, PDF download, and reassignment
+
+- **What I asked:** Implement individual ticket management and sharing across four milestones: independent per-ticket display under bookings, secure ticket sharing, per-ticket QR code and staff check-in, and PDF ticket download plus attendee reassignment with change history.
+- **What came back:** Added `tickets` and `ticket_attendee_history` tables and repository support across SQLite, Turso, and in-memory stores; per-ticket codes, QR codes, and atomic check-in in `bookingService.js` and `checkinService.js`; shareable ticket links and `public/shared-ticket.html`; PDF generation via `pdfkit` in `src/lib/ticketPdf.js`; attendee assignment/reassignment history tracking; updated `public/js/pages/tickets.js` and `docs/architecture.md`; and expanded regression tests.
+- **What was wrong (or "nothing"):** The feature was built across multiple incremental milestones and required synchronizing ticket status, share tokens, and check-in state across bookings and all three repositories; regression tests in `test/` were updated and expanded to cover the new endpoints and flows.
+
+### Prompt 3: Responsive navbar, mobile sidebar, and notification icon
+
+- **What I asked:** Make the navigation bar responsive with a mobile slide-over sidebar (top `×` close button, backdrop, outside-click dismissal, nav links, and logout button spaced cleanly without scrolling), keep large screens free of a sidebar, and change the Notifications button text to an icon.
+- **What came back:** Updated `public/js/navigation.js` and `public/css/styles.css` to render an inline SVG bell icon with an unread badge on `.notification-toggle`, show a mobile-only (`<= 760px`) hamburger button, backdrop, and compact slide-over sidebar appended to `document.body`, and preserve the 3-column desktop header above `760px`.
+- **What was wrong (or "nothing"):** Nothing in the code checks failed (`node --check public/js/navigation.js`, `npm run build`, and 19 server/Turso tests passed); interactive browser rendering was not run for the mobile drawer and bell icon layout, so visual verification in the browser remains manual.
