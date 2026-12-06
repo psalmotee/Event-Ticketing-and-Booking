@@ -22,8 +22,11 @@ flowchart TB
 erDiagram
   USERS ||--o{ EVENTS : organizes
   USERS ||--o{ BOOKINGS : makes
+  USERS ||--o{ TICKET_ATTENDEE_HISTORY : changes
   EVENTS ||--o{ TICKET_TIERS : offers
   TICKET_TIERS ||--o{ BOOKINGS : reserves
+  BOOKINGS ||--o{ TICKETS : contains
+  TICKETS ||--o{ TICKET_ATTENDEE_HISTORY : records
 
   USERS {
     string id PK
@@ -58,7 +61,44 @@ erDiagram
     string status
     datetime created_at
   }
+  TICKETS {
+    string id PK
+    string booking_reference FK
+    integer position
+    string code UK
+    string attendee_name
+    string attendee_email
+    string attendee_phone
+    string share_token UK
+    string status
+    datetime checked_in_at
+    string checked_in_by FK
+  }
+  TICKET_ATTENDEE_HISTORY {
+    string id PK
+    string ticket_id FK
+    string changed_by_user_id FK
+    string previous_name
+    string previous_email
+    string previous_phone
+    string new_name
+    string new_email
+    string new_phone
+    datetime changed_at
+  }
 ```
+
+Bookings remain the payment and inventory unit. Each booking contains one
+persisted ticket per purchased quantity; ticket codes and check-in state are
+independent, attendee names are optional, and each ticket can have an
+unpredictable public share token without exposing its internal identifier.
+Staff scan the individual ticket QR or enter its code, select the event, and
+record an atomic check-in against that ticket. The check-in record retains its
+timestamp and staff user ID; attendance lists count one row per checked-in
+ticket rather than aggregating bookings. Attendee name, email, and phone are
+optional ticket-level details; changes are recorded with their prior and new
+values and the booking owner who made them. Reassignment is limited to paid,
+unchecked tickets and does not change the ticket code or QR.
 
 ## Booking life cycle
 

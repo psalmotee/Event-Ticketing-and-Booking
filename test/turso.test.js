@@ -20,6 +20,7 @@ import {
   cancelBookingService,
   createBookingService,
   payBookingService,
+  updateTicketAttendeeService,
 } from "../src/services/bookingService.js";
 import {
   acceptOfferService,
@@ -147,16 +148,80 @@ test("TursoRepository persists users, events, tiers, bookings, check-ins and not
       const persistedBooking = await reopened.getBooking(booking.reference);
       assert.equal(persistedBooking?.status, "paid");
       assert.equal(persistedBooking?.quantity, 2);
+      const persistedTickets = await reopened.getTicketsForBooking(booking.reference);
+      assert.equal(persistedTickets.length, 2);
+      const shareToken = await reopened.getOrCreateTicketShareToken(
+        persistedTickets[0].id,
+        booking.reference,
+        "S".repeat(43),
+      );
+      const afterShareRestart = await createTursoRepository({ url });
+      try {
+        const sharedTicket = await afterShareRestart.getTicketByShareToken(shareToken);
+        assert.equal(sharedTicket?.code, persistedTickets[0].code);
+        assert.equal(sharedTicket?.eventTitle, "Turso Persistence Conf");
+        const reassigned = await updateTicketAttendeeService(
+          afterShareRestart,
+          "buyer-1",
+          booking.reference,
+          persistedTickets[0].id,
+          {
+            attendeeName: "Ada Lovelace",
+            attendeeEmail: "ada@example.test",
+            attendeePhone: "+1 555 010 1000",
+          },
+        );
+        assert.equal(reassigned.attendeeName, "Ada Lovelace");
+        assert.equal(reassigned.attendeeEmail, "ada@example.test");
+      } finally {
+        afterShareRestart.close();
+      }
+      const afterAttendeeRestart = await createTursoRepository({ url });
+      try {
+        const history = await afterAttendeeRestart.getTicketAttendeeHistory(
+          persistedTickets[0].id,
+        );
+        const updatedTicket = await afterAttendeeRestart.getTicketById(
+          persistedTickets[0].id,
+        );
+        assert.equal(updatedTicket?.attendeePhone, "+1 555 010 1000");
+        assert.equal(history.length, 1);
+        assert.equal(history[0].newName, "Ada Lovelace");
+      } finally {
+        afterAttendeeRestart.close();
+      }
 
       const secret = "turso-checkin-secret";
-      const token = signTicketToken(booking.reference, secret);
+      const token = signTicketToken(persistedTickets[0].code, secret);
       const checkedIn = await checkinService(reopened, token, {
         role: "staff",
         secret,
+        eventId: booking.eventId,
       });
-      assert.equal(checkedIn.status, "checked_in");
+      assert.equal(checkedIn.checkInStatus, "checked_in");
+      assert.equal(checkedIn.ticketId, persistedTickets[0].id);
+      const checkedInTickets = await reopened.getTicketsForBooking(booking.reference);
+      assert.equal(checkedInTickets.length, 2);
+      assert.equal(checkedInTickets.filter((ticket) => ticket.checkedInAt).length, 1);
+      const otherTicket = checkedInTickets.find((ticket) => !ticket.checkedInAt);
+      assert.ok(otherTicket);
+      await checkinService(reopened, otherTicket.code, {
+        role: "staff",
+        secret,
+        eventId: booking.eventId,
+      });
+      assert.equal(
+        (await reopened.getTicketsForBooking(booking.reference))
+          .filter((ticket) => ticket.checkedInAt).length,
+        2,
+      );
+      assert.equal((await reopened.getBooking(booking.reference)).status, "checked_in");
       await assert.rejects(
-        checkinService(reopened, token, { role: "staff", secret }),
+        checkinService(reopened, token, {
+          role: "staff",
+          secret,
+          eventId: booking.eventId,
+        }),
         (error) => error.code === "DUPLICATE",
       );
 

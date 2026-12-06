@@ -1,5 +1,6 @@
 import { createTursoClient } from "../db/connection.js";
 import { DomainError } from "../domain/errors.js";
+import { newId, newReference } from "../domain/ids.js";
 import {
   SQL,
   applyBookingToStore,
@@ -14,6 +15,9 @@ import {
   notificationFromRow,
   shouldReleaseSeatsOnSave,
   tierParams,
+  ticketAttendeeHistoryFromRow,
+  ticketFromRow,
+  ticketStatusForBooking,
   userFromRow,
   waitlistEntryParams,
   waitlistOfferParams,
@@ -224,12 +228,180 @@ export class TursoRepository {
         tx,
       );
       await this.#run(SQL.UPSERT_BOOKING, bookingParams(booking), tx);
+      await this.#ensureTicketRows(booking, tx);
+      const ticketStatus = ticketStatusForBooking(booking.status);
+      if (ticketStatus === "paid") {
+        await this.#run(SQL.UPDATE_PENDING_TICKETS, [ticketStatus, booking.reference], tx);
+      } else if (["cancelled", "refunded"].includes(ticketStatus)) {
+        await this.#run(SQL.UPDATE_ACTIVE_TICKETS, [ticketStatus, booking.reference], tx);
+      }
       await tx.commit();
     });
 
     return applyBookingToStore(this.#store, tier, booking, {
       isNewBooking,
       releasesSeats,
+    });
+  }
+
+  async #ensureTicketRows(booking, executor = this.#client) {
+    const rows = await this.#queryAll(
+      SQL.TICKETS_FOR_BOOKING,
+      [booking.reference],
+      executor,
+    );
+    const positions = new Set(rows.map((row) => row.position));
+    const ticketStatus = ticketStatusForBooking(booking.status);
+    for (let position = 1; position <= booking.quantity; position += 1) {
+      if (positions.has(position)) continue;
+      let inserted = false;
+      for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
+        const result = await this.#run(SQL.INSERT_TICKET, [
+          newId(),
+          booking.reference,
+          position,
+          newReference(),
+          ticketStatus,
+        ], executor);
+        inserted = result.rowsAffected === 1;
+      }
+      if (!inserted) {
+        throw new Error(`Could not create ticket ${position} for booking ${booking.reference}`);
+      }
+    }
+  }
+
+  async ensureTicketsForBooking(booking) {
+    await this.#withWriteTransaction(async (tx) => {
+      await this.#ensureTicketRows(booking, tx);
+      await tx.commit();
+    });
+  }
+
+  async getTicketsForBooking(reference) {
+    return (await this.#queryAll(SQL.TICKETS_FOR_BOOKING, [reference]))
+      .map(ticketFromRow);
+  }
+
+  async getTicketById(id) {
+    return ticketFromRow(await this.#queryOne(SQL.TICKET_BY_ID, [id]));
+  }
+
+  async getTicketByCode(code) {
+    return ticketFromRow(await this.#queryOne(SQL.TICKET_BY_CODE, [code]));
+  }
+
+  async getOrCreateTicketShareToken(id, bookingReference, candidateToken) {
+    return this.#withWriteTransaction(async (tx) => {
+      await this.#run(SQL.SET_TICKET_SHARE_TOKEN, [
+        candidateToken,
+        id,
+        bookingReference,
+      ], tx);
+      const row = await this.#queryOne(
+        SQL.TICKET_SHARE_TOKEN,
+        [id, bookingReference],
+        tx,
+      );
+      await tx.commit();
+      return row?.share_token;
+    });
+  }
+
+  async getTicketByShareToken(token) {
+    const row = await this.#queryOne(SQL.PUBLIC_TICKET_BY_SHARE_TOKEN, [token]);
+    if (!row) return undefined;
+    return {
+      ...ticketFromRow(row),
+      eventTitle: row.event_title,
+      eventDate: row.event_date ?? undefined,
+      eventVenue: row.event_venue ?? undefined,
+      tierName: row.tier_name,
+    };
+  }
+
+  async updateTicketAttendeeDetails(id, bookingReference, details, changedBy, changedAt) {
+    return this.#withWriteTransaction(async (tx) => {
+      const current = ticketFromRow(
+        await this.#queryOne(SQL.TICKET_BY_ID, [id], tx),
+      );
+      if (
+        !current
+        || current.bookingReference !== bookingReference
+        || !["pending", "paid"].includes(current.status)
+        || current.checkedInAt
+      ) {
+        await tx.commit();
+        return false;
+      }
+      if (
+        current.attendeeName === details.attendeeName
+        && current.attendeeEmail === details.attendeeEmail
+        && current.attendeePhone === details.attendeePhone
+      ) {
+        await tx.commit();
+        return true;
+      }
+      const result = await this.#run(SQL.UPDATE_TICKET_ATTENDEE, [
+        details.attendeeName ?? null,
+        details.attendeeEmail ?? null,
+        details.attendeePhone ?? null,
+        id,
+        bookingReference,
+      ], tx);
+      if (result.rowsAffected !== 1) {
+        await tx.commit();
+        return false;
+      }
+      await this.#run(SQL.INSERT_TICKET_ATTENDEE_HISTORY, [
+        newId(),
+        id,
+        changedBy,
+        current.attendeeName ?? null,
+        current.attendeeEmail ?? null,
+        current.attendeePhone ?? null,
+        details.attendeeName ?? null,
+        details.attendeeEmail ?? null,
+        details.attendeePhone ?? null,
+        changedAt,
+      ], tx);
+      await tx.commit();
+      return true;
+    });
+  }
+
+  async getTicketAttendeeHistory(ticketId) {
+    return (await this.#queryAll(SQL.TICKET_ATTENDEE_HISTORY, [ticketId]))
+      .map(ticketAttendeeHistoryFromRow);
+  }
+
+  async checkInTicket(id, checkedInAt, checkedInBy) {
+    return this.#withWriteTransaction(async (tx) => {
+      const result = await this.#run(SQL.CHECK_IN_TICKET, [
+        checkedInAt,
+        checkedInBy ?? null,
+        id,
+      ], tx);
+      const row = await this.#queryOne(SQL.TICKET_CHECKED_IN_AT, [id], tx);
+      const ticket = await this.#queryOne(SQL.TICKET_BY_ID, [id], tx);
+      if (result.rowsAffected === 1 && ticket) {
+        const completed = await this.#run(SQL.MARK_BOOKING_CHECKED_IN, [
+          checkedInAt,
+          checkedInBy ?? null,
+          ticket.booking_reference,
+          ticket.booking_reference,
+        ], tx);
+        if (completed.rowsAffected === 1) {
+          const booking = this.#store.bookingsByReference.get(ticket.booking_reference);
+          if (booking) {
+            booking.status = "checked_in";
+            booking.checkedInAt = checkedInAt;
+            if (checkedInBy) booking.checkedInBy = checkedInBy;
+          }
+        }
+      }
+      await tx.commit();
+      return { checkedIn: result.rowsAffected === 1, checkedInAt: row?.checked_in_at };
     });
   }
 
@@ -257,6 +429,16 @@ export class TursoRepository {
       );
       if (bookingUpdate.rowsAffected !== 1) return null;
 
+      await this.#ensureTicketRows({
+        reference,
+        quantity: current.quantity,
+        status: current.status,
+      }, tx);
+      await this.#run(SQL.CANCEL_BOOKING_TICKETS, [
+        options.finalStatus,
+        reference,
+        quantity,
+      ], tx);
       const seatUpdate = await this.#run(
         SQL.RELEASE_SEATS,
         [quantity, current.tier_id, quantity],

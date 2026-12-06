@@ -67,7 +67,7 @@ test("Build 4 API creates, publishes, searches, books, declines, pays and cancel
         title: "API Event",
         city: "Lagos",
         venue: "Hall",
-        date: "2026-12-05",
+        date: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       },
     });
     assert.equal(created.status, 201);

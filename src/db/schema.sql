@@ -45,6 +45,42 @@ CREATE TABLE IF NOT EXISTS bookings (
   expires_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS tickets (
+  id TEXT PRIMARY KEY,
+  booking_reference TEXT NOT NULL REFERENCES bookings(reference) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position > 0),
+  code TEXT NOT NULL UNIQUE,
+  attendee_name TEXT,
+  attendee_email TEXT,
+  attendee_phone TEXT,
+  share_token TEXT,
+  status TEXT NOT NULL CHECK (status IN (
+    'pending', 'paid', 'cancelled', 'refunded'
+  )),
+  checked_in_at TEXT,
+  checked_in_by TEXT REFERENCES users(id),
+  UNIQUE (booking_reference, position)
+);
+
+CREATE INDEX IF NOT EXISTS tickets_booking_position_idx
+  ON tickets(booking_reference, position);
+
+CREATE TABLE IF NOT EXISTS ticket_attendee_history (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  changed_by_user_id TEXT NOT NULL REFERENCES users(id),
+  previous_name TEXT,
+  previous_email TEXT,
+  previous_phone TEXT,
+  new_name TEXT,
+  new_email TEXT,
+  new_phone TEXT,
+  changed_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ticket_attendee_history_ticket_changed_idx
+  ON ticket_attendee_history(ticket_id, changed_at);
+
 CREATE TABLE IF NOT EXISTS waitlist_entries (
   id TEXT PRIMARY KEY,
   event_id TEXT NOT NULL REFERENCES events(id),

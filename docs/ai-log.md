@@ -88,3 +88,19 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Improve the ticketing workflows and UI across attendee, organizer, and staff roles: role-based navigation and account display; event and tier management; attendee booking, cancellation/refunds, tickets, and waitlists; staff QR/code check-in; notifications; payment/checkout behavior; and database-time refund policy. Most recently, move organizer event and tier create/edit forms into dialogs, add event/tier actions in the dashboard, rename the organizer navigation label to “Event,” and fix the create-event action if it failed.
 - **What came back:** Implemented role-aware navigation and account UI, booking/refund/waitlist and staff check-in improvements, organizer event/tier editing and booking views, and modal-based event/tier forms with per-event “Add tier” actions. The refund preview was aligned with the backend policy and database time. The organizer’s Create event button/API name collision was fixed.
 - **What was wrong (or "nothing"):** The first refund preview prorated the full booking instead of the selected tickets’ amount; it was corrected. The organizer modal implementation initially named the Create event button `createEvent`, shadowing the imported API function and causing “createEvent is not a function”; renaming the button fixed it. All 51 tests and the build passed, and the organizer script passed syntax checking. Browser verification did not complete.
+
+## Build 11
+
+### Prompt 1: Build 11 prompt
+
+- **What I asked:** Add optional Turso database support for hosted deployments while retaining local SQLite for offline development and tests. Persist waitlist entries and offers across restarts, recover FIFO queues, and cover repository configuration, concurrency, and restart behavior with tests.
+- **What came back:** Added the Turso client and repository, shared SQL helpers, asynchronous configured-repository setup for the server and seed script, and persistent waitlist state. Kept SQLite as the default, set the Node.js engine minimum to 22.13.0, and added Turso integration tests.
+- **What was wrong (or "nothing"):** Waitlist persistence needed to preserve each entry’s requested quantity and FIFO order after restart. A full `(tier_id, user_id)` unique constraint also blocked a user from rejoining after cancellation, so it was replaced with an active-entry-only index. Declining an active offer now releases held seats atomically.
+
+## Build 12
+
+### Prompt 1: Build 12 prompt
+
+- **What I asked:** Refine My Tickets and booking-ticket cards for readability: show booking cards one per row with event artwork above vertically arranged booking details and actions, and make the individual ticket card grid responsive across mobile, tablet, and desktop.
+- **What came back:** Updated the booking card CSS to stack full-width artwork, booking details, and actions in a single-column booking list. Set individual ticket cards to use responsive auto-fit columns with a width-safe 280px minimum.
+- **What was wrong (or "nothing"):** The booking cards had been laid out horizontally and the individual-ticket grid used a 220px minimum, which could make cards feel cramped. Browser checks at 375px, 768px, and 1440px showed one, two, and three ticket columns respectively, with no horizontal overflow; the CSS whitespace check passed.

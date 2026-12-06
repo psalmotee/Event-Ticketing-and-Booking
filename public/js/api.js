@@ -1,6 +1,6 @@
 import { getToken } from "./session.js";
 
-async function request(path, { method = "GET", body } = {}) {
+async function request(path, { method = "GET", body, responseType = "json" } = {}) {
   const headers = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -11,13 +11,14 @@ async function request(path, { method = "GET", body } = {}) {
     headers,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const result = response.status === 204 ? undefined : await response.json();
   if (!response.ok) {
+    const result = await response.json();
     const error = new Error(result?.error?.message ?? "The request failed");
     error.code = result?.error?.code ?? "REQUEST_FAILED";
     throw error;
   }
-  return result;
+  if (response.status === 204) return undefined;
+  return responseType === "blob" ? response.blob() : response.json();
 }
 
 export async function listEvents(criteria = {}) {
@@ -58,6 +59,30 @@ export function pay(bookingOrReference, payment = {}) {
 
 export function listMyBookings() {
   return request("/api/bookings");
+}
+
+export function updateTicketAttendee(reference, ticketId, attendeeDetails) {
+  return request(
+    `/api/bookings/${encodeURIComponent(reference)}/tickets/${encodeURIComponent(ticketId)}`,
+    {
+      method: "PATCH",
+      body: attendeeDetails,
+    },
+  );
+}
+
+export function downloadTicketPdf(reference, ticketId) {
+  return request(
+    `/api/bookings/${encodeURIComponent(reference)}/tickets/${encodeURIComponent(ticketId)}/pdf`,
+    { responseType: "blob" },
+  );
+}
+
+export function createTicketShareLink(reference, ticketId) {
+  return request(
+    `/api/bookings/${encodeURIComponent(reference)}/tickets/${encodeURIComponent(ticketId)}/share-link`,
+    { method: "POST" },
+  );
 }
 
 export function listMyWaitlist() {
@@ -102,7 +127,7 @@ export function acceptWaitlistOffer(offerId) {
 export function checkInTicket(code, eventId) {
   return request("/api/checkin", {
     method: "POST",
-    body: { code, ...(eventId ? { eventId } : {}) },
+    body: { code, eventId },
   });
 }
 

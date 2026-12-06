@@ -156,6 +156,17 @@ test("SQLite persists password hashes and supports login after reopening", async
         role TEXT NOT NULL DEFAULT 'attendee'
           CHECK (role IN ('organizer', 'attendee', 'staff'))
       )
+      ;
+      CREATE TABLE tickets (
+        id TEXT PRIMARY KEY,
+        booking_reference TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        code TEXT NOT NULL UNIQUE,
+        attendee_name TEXT,
+        status TEXT NOT NULL,
+        checked_in_at TEXT,
+        checked_in_by TEXT
+      )
     `);
     legacyDatabase.close();
     repository = createSQLiteRepository({ databasePath });
@@ -174,6 +185,22 @@ test("SQLite persists password hashes and supports login after reopening", async
       password: "persistent-password",
     });
     assert.equal(signedIn.user.id, created.user.id);
+    repository.close();
+    repository = undefined;
+    const migratedDatabase = new DatabaseSync(databasePath);
+    const ticketColumns = migratedDatabase.prepare("PRAGMA table_info(tickets)")
+      .all().map((column) => column.name);
+    assert.ok(ticketColumns.includes("share_token"));
+    assert.ok(ticketColumns.includes("attendee_email"));
+    assert.ok(ticketColumns.includes("attendee_phone"));
+    assert.equal(
+      migratedDatabase.prepare(`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name = 'ticket_attendee_history'
+      `).get()?.name,
+      "ticket_attendee_history",
+    );
+    migratedDatabase.close();
   } finally {
     repository?.close();
     rmSync(directory, { recursive: true, force: true });
@@ -499,5 +526,289 @@ test("attendees receive ticket and waitlist details and staff can record check-i
 
     const denied = await call(port, "/api/staff/checkins", { token: attendee.body.token });
     assert.equal(denied.status, 403);
+  });
+});
+
+test("one booking creates independent tickets with optional names and check-ins", async () => {
+  await withServer(async (port) => {
+    const sharedTicketPage = await fetch(`http://127.0.0.1:${port}/shared-ticket.html`);
+    assert.equal(sharedTicketPage.status, 200);
+    assert.equal(sharedTicketPage.headers.get("cache-control"), "no-store");
+    assert.equal(sharedTicketPage.headers.get("referrer-policy"), "no-referrer");
+    const organizer = await signup(port, "individual-organizer@example.test", "organizer");
+    const attendee = await signup(port, "individual-attendee@example.test");
+    const staff = await signup(port, "individual-staff@example.test", "staff");
+    const event = await call(port, "/api/events", {
+      method: "POST",
+      token: organizer.body.token,
+      body: {
+        title: "Individual tickets event",
+        city: "Lagos",
+        venue: "Civic Hall",
+        date: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    });
+    const tier = await call(port, `/api/events/${event.body.id}/tiers`, {
+      method: "POST",
+      token: organizer.body.token,
+      body: { name: "Standard", priceCents: 1000, capacity: 5 },
+    });
+    await call(port, `/api/events/${event.body.id}/publish`, {
+      method: "POST",
+      token: organizer.body.token,
+    });
+    const booking = await call(port, "/api/bookings", {
+      method: "POST",
+      token: attendee.body.token,
+      body: { eventId: event.body.id, tierId: tier.body.id, quantity: 5 },
+    });
+    await call(port, `/api/bookings/${booking.body.reference}/pay`, {
+      method: "POST",
+      token: attendee.body.token,
+      body: {},
+    });
+
+    const firstRead = await call(port, "/api/bookings", { token: attendee.body.token });
+    const listedBooking = firstRead.body.find(
+      (entry) => entry.reference === booking.body.reference,
+    );
+    assert.equal(firstRead.status, 200);
+    assert.equal(firstRead.body.filter(
+      (entry) => entry.reference === booking.body.reference,
+    ).length, 1);
+    assert.equal(listedBooking.tickets.length, 5);
+    assert.equal(new Set(listedBooking.tickets.map((ticket) => ticket.id)).size, 5);
+    assert.equal(new Set(listedBooking.tickets.map((ticket) => ticket.ticketCode)).size, 5);
+    assert.equal(new Set(listedBooking.tickets.map((ticket) => ticket.ticketToken)).size, 5);
+    assert.ok(listedBooking.tickets.every(
+      (ticket) => /^data:image\/png;base64,/.test(ticket.ticketQr),
+    ));
+    assert.equal(listedBooking.eventVenue, "Civic Hall");
+    assert.ok(listedBooking.tickets.every((ticket) => ticket.attendeeName === undefined));
+
+    const pdfResponse = await fetch(
+      `http://127.0.0.1:${port}/api/bookings/${booking.body.reference}/tickets/${listedBooking.tickets[0].id}/pdf`,
+      { headers: { authorization: `Bearer ${attendee.body.token}` } },
+    );
+    const pdf = Buffer.from(await pdfResponse.arrayBuffer());
+    const pdfText = pdf.toString("latin1").toLowerCase();
+    assert.equal(pdfResponse.status, 200);
+    assert.equal(pdfResponse.headers.get("content-type"), "application/pdf");
+    assert.match(pdfResponse.headers.get("content-disposition"), /attachment; filename="ticket-/);
+    assert.ok(pdf.subarray(0, 8).toString("ascii").startsWith("%PDF-"));
+    assert.ok(pdfText.includes(Buffer.from("Individual").toString("hex")));
+    assert.ok(pdfText.includes(Buffer.from("Civic Hall").toString("hex")));
+    assert.ok(pdfText.includes(Buffer.from("Standard").toString("hex")));
+    assert.ok(pdfText.includes(Buffer.from(listedBooking.tickets[0].ticketCode).toString("hex")));
+    assert.ok(pdf.includes(Buffer.from("/Subtype /Image")));
+    const otherAttendee = await signup(port, "individual-other@example.test");
+    const privatePdf = await fetch(
+      `http://127.0.0.1:${port}/api/bookings/${booking.body.reference}/tickets/${listedBooking.tickets[0].id}/pdf`,
+      { headers: { authorization: `Bearer ${otherAttendee.body.token}` } },
+    );
+    assert.equal(privatePdf.status, 404);
+
+    const missingEvent = await call(port, "/api/checkin", {
+      method: "POST",
+      token: staff.body.token,
+      body: { code: listedBooking.tickets[2].ticketCode },
+    });
+    assert.equal(missingEvent.status, 400);
+    const checkedIn = await call(port, "/api/checkin", {
+      method: "POST",
+      token: staff.body.token,
+      body: { code: listedBooking.tickets[2].ticketCode, eventId: event.body.id },
+    });
+    assert.equal(checkedIn.status, 200);
+    assert.equal(checkedIn.body.ticketId, listedBooking.tickets[2].id);
+    assert.equal(checkedIn.body.ticketStatus, "paid");
+    assert.equal(checkedIn.body.checkInStatus, "checked_in");
+    assert.equal(checkedIn.body.eventTitle, "Individual tickets event");
+    assert.equal(checkedIn.body.tierName, "Standard");
+    assert.equal(checkedIn.body.attendeeName, attendee.body.user.name);
+    assert.equal(checkedIn.body.checkedInBy, staff.body.user.id);
+    assert.equal(checkedIn.body.checkedInAt !== undefined, true);
+    const duplicateCheckin = await call(port, "/api/checkin", {
+      method: "POST",
+      token: staff.body.token,
+      body: { code: listedBooking.tickets[2].ticketCode, eventId: event.body.id },
+    });
+    assert.equal(duplicateCheckin.status, 409);
+    assert.match(duplicateCheckin.body.error.message, /already been checked in/i);
+    const scanned = await call(port, "/api/checkin", {
+      method: "POST",
+      token: staff.body.token,
+      body: { code: listedBooking.tickets[4].ticketToken, eventId: event.body.id },
+    });
+    assert.equal(scanned.status, 200);
+    assert.equal(scanned.body.ticketId, listedBooking.tickets[4].id);
+    const secondRead = await call(port, "/api/bookings", { token: attendee.body.token });
+    const updatedBooking = secondRead.body.find(
+      (entry) => entry.reference === booking.body.reference,
+    );
+    assert.equal(updatedBooking.tickets[2].checkInStatus, "checked_in");
+    assert.equal(updatedBooking.tickets[4].checkInStatus, "checked_in");
+    assert.equal(updatedBooking.tickets.filter(
+      (ticket) => ticket.checkInStatus === "checked_in",
+    ).length, 2);
+    assert.equal(updatedBooking.status, "paid");
+    const attendance = await call(port, "/api/staff/checkins", {
+      token: staff.body.token,
+    });
+    assert.equal(attendance.status, 200);
+    assert.equal(attendance.body.length, 2);
+    assert.ok(attendance.body.every((entry) => entry.quantity === 1));
+    assert.equal(new Set(attendance.body.map((entry) => entry.ticketId)).size, 2);
+    assert.ok(attendance.body.every((entry) => entry.checkedInById === staff.body.user.id));
+    const bookingBeforeReassignment = {
+      quantity: updatedBooking.quantity,
+      status: updatedBooking.status,
+    };
+    const checkedInReassignment = await call(
+      port,
+      `/api/bookings/${booking.body.reference}/tickets/${listedBooking.tickets[2].id}`,
+      {
+        method: "PATCH",
+        token: attendee.body.token,
+        body: { attendeeName: "Not allowed" },
+      },
+    );
+    assert.equal(checkedInReassignment.status, 409);
+
+    const namedTicket = await call(
+      port,
+      `/api/bookings/${booking.body.reference}/tickets/${listedBooking.tickets[0].id}`,
+      {
+        method: "PATCH",
+        token: attendee.body.token,
+        body: {
+          attendeeName: "Ada Lovelace",
+          attendeeEmail: "ada@example.test",
+          attendeePhone: "+234 800 000 0000",
+        },
+      },
+    );
+    assert.equal(namedTicket.status, 200);
+    assert.equal(namedTicket.body.attendeeName, "Ada Lovelace");
+    assert.equal(namedTicket.body.attendeeEmail, "ada@example.test");
+    assert.equal(namedTicket.body.attendeePhone, "+234 800 000 0000");
+    const reassignedTicket = await call(
+      port,
+      `/api/bookings/${booking.body.reference}/tickets/${listedBooking.tickets[0].id}`,
+      {
+        method: "PATCH",
+        token: attendee.body.token,
+        body: {
+          attendeeName: "Peter Example",
+          attendeeEmail: "peter@example.test",
+          attendeePhone: "+234 801 111 2222",
+        },
+      },
+    );
+    assert.equal(reassignedTicket.status, 200);
+    assert.equal(reassignedTicket.body.id, listedBooking.tickets[0].id);
+    assert.equal(reassignedTicket.body.code, listedBooking.tickets[0].code);
+    assert.equal(reassignedTicket.body.attendeeHistory.length, 2);
+    const reassignedPdfResponse = await fetch(
+      `http://127.0.0.1:${port}/api/bookings/${booking.body.reference}/tickets/${listedBooking.tickets[0].id}/pdf`,
+      { headers: { authorization: `Bearer ${attendee.body.token}` } },
+    );
+    const reassignedPdf = Buffer.from(await reassignedPdfResponse.arrayBuffer())
+      .toString("latin1")
+      .toLowerCase();
+    assert.ok(reassignedPdf.includes(Buffer.from("eter Example").toString("hex")));
+    const repeatRead = await call(port, "/api/bookings", { token: attendee.body.token });
+    const currentBooking = repeatRead.body.find(
+      (entry) => entry.reference === booking.body.reference,
+    );
+    assert.equal(currentBooking.tickets.length, 5);
+    const ticketBeforeShare = currentBooking.tickets[0];
+    assert.equal(currentBooking.quantity, bookingBeforeReassignment.quantity);
+    assert.equal(currentBooking.status, bookingBeforeReassignment.status);
+    assert.equal(ticketBeforeShare.attendeeName, "Peter Example");
+    assert.equal(ticketBeforeShare.attendeeEmail, "peter@example.test");
+    assert.equal(ticketBeforeShare.attendeePhone, "+234 801 111 2222");
+    assert.equal(ticketBeforeShare.attendeeHistory.length, 2);
+    assert.equal(ticketBeforeShare.ticketQr, listedBooking.tickets[0].ticketQr);
+    const shareStateBefore = {
+      quantity: currentBooking.quantity,
+      status: currentBooking.status,
+      ticketId: ticketBeforeShare.id,
+      ticketCode: ticketBeforeShare.ticketCode,
+      attendeeName: ticketBeforeShare.attendeeName,
+      ticketStatus: ticketBeforeShare.status,
+      checkInStatus: ticketBeforeShare.checkInStatus,
+    };
+    const shareLink = await call(
+      port,
+      `/api/bookings/${booking.body.reference}/tickets/${ticketBeforeShare.id}/share-link`,
+      { method: "POST", token: attendee.body.token },
+    );
+    const repeatedShareLink = await call(
+      port,
+      `/api/bookings/${booking.body.reference}/tickets/${ticketBeforeShare.id}/share-link`,
+      { method: "POST", token: attendee.body.token },
+    );
+    assert.equal(shareLink.status, 200);
+    assert.match(shareLink.body.token, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(repeatedShareLink.body.token, shareLink.body.token);
+    const publicTicket = await call(port, `/api/public/tickets/${shareLink.body.token}`);
+    assert.equal(publicTicket.status, 200);
+    assert.equal(publicTicket.body.eventName, "Individual tickets event");
+    assert.equal(publicTicket.body.eventVenue, "Civic Hall");
+    assert.equal(publicTicket.body.ticketType, "Standard");
+    assert.equal(publicTicket.body.ticketCode, ticketBeforeShare.ticketCode);
+    assert.equal(publicTicket.body.attendeeName, "Peter Example");
+    assert.equal("attendeeEmail" in publicTicket.body, false);
+    assert.equal("attendeePhone" in publicTicket.body, false);
+    assert.match(publicTicket.body.ticketQr, /^data:image\/png;base64,/);
+    assert.equal(publicTicket.body.ticketQr, ticketBeforeShare.ticketQr);
+    assert.equal("id" in publicTicket.body, false);
+    assert.equal("bookingReference" in publicTicket.body, false);
+    assert.equal("shareToken" in publicTicket.body, false);
+    assert.equal("userId" in publicTicket.body, false);
+    const afterShareRead = await call(port, "/api/bookings", { token: attendee.body.token });
+    const afterShareBooking = afterShareRead.body.find(
+      (entry) => entry.reference === booking.body.reference,
+    );
+    assert.equal(afterShareBooking.tickets.length, 5);
+    assert.equal(afterShareBooking.quantity, shareStateBefore.quantity);
+    assert.equal(afterShareBooking.status, shareStateBefore.status);
+    assert.deepEqual({
+      ticketId: afterShareBooking.tickets[0].id,
+      ticketCode: afterShareBooking.tickets[0].ticketCode,
+      attendeeName: afterShareBooking.tickets[0].attendeeName,
+      ticketStatus: afterShareBooking.tickets[0].status,
+      checkInStatus: afterShareBooking.tickets[0].checkInStatus,
+    }, {
+      ticketId: shareStateBefore.ticketId,
+      ticketCode: shareStateBefore.ticketCode,
+      attendeeName: shareStateBefore.attendeeName,
+      ticketStatus: shareStateBefore.ticketStatus,
+      checkInStatus: shareStateBefore.checkInStatus,
+    });
+    const invalidLink = await call(port, "/api/public/tickets/not-a-token");
+    assert.equal(invalidLink.status, 404);
+
+    const partialCancellation = await call(
+      port,
+      `/api/bookings/${booking.body.reference}/cancel`,
+      {
+        method: "POST",
+        token: attendee.body.token,
+        body: { quantity: 1 },
+      },
+    );
+    assert.equal(partialCancellation.status, 200);
+    assert.equal(partialCancellation.body.remainingQuantity, 4);
+    const afterCancellation = await call(port, "/api/bookings", { token: attendee.body.token });
+    const cancelledBooking = afterCancellation.body.find(
+      (entry) => entry.reference === booking.body.reference,
+    );
+    assert.equal(cancelledBooking.tickets.length, 5);
+    assert.equal(cancelledBooking.tickets.filter(
+      (ticket) => ["cancelled", "refunded"].includes(ticket.status),
+    ).length, 1);
+    assert.equal(cancelledBooking.tickets[2].checkInStatus, "checked_in");
   });
 });

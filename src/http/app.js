@@ -15,11 +15,15 @@ import {
 import {
   cancelBookingService,
   createBookingService,
+  createTicketShareLinkService,
   getBookingService,
+  getPublicTicketService,
+  getTicketPdfService,
   listAttendeeBookingsService,
   listOrganizerBookingsService,
   listStaffCheckinsService,
   payBookingService,
+  updateTicketAttendeeService,
 } from '../services/bookingService.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { checkinService } from '../services/checkinService.js';
@@ -38,6 +42,8 @@ import {
 } from '../domain/refundPolicy.js';
 import { clock } from '../lib/clock.js';
 import { createNotification } from '../services/notificationService.js';
+import { signTicketToken } from '../lib/ticketToken.js';
+import { createTicketPdf } from '../lib/ticketPdf.js';
 import QRCode from 'qrcode';
 
 const MIME_TYPES = {
@@ -49,11 +55,12 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-function sendJson(response, status, body) {
+function sendJson(response, status, body, headers = {}) {
   const payload = JSON.stringify(body);
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(payload),
+    ...headers,
   });
   response.end(payload);
 }
@@ -199,21 +206,116 @@ function registerApiRoutes(router, repository, paymentGateway) {
   router.get('/api/bookings', async (request, response) => {
     const user = requireRole(requireUser(request), 'attendee');
     const bookings = await listAttendeeBookingsService(repository, user.id);
-    const withCodes = await Promise.all(bookings.map(async (booking) => ({
-      ...booking,
-      ticketQr: booking.ticketToken
-        ? await QRCode.toDataURL(booking.ticketToken, {
+    const withCodes = await Promise.all(bookings.map(async (booking) => {
+      const tickets = await Promise.all((booking.tickets ?? []).map(async (ticket) => ({
+        ...ticket,
+        ticketQr: ticket.ticketToken
+          ? await QRCode.toDataURL(ticket.ticketToken, {
+            errorCorrectionLevel: 'M',
+            margin: 2,
+            width: 220,
+          })
+          : null,
+      })));
+      return {
+        ...booking,
+        tickets,
+        ticketQr: booking.ticketToken
+          ? await QRCode.toDataURL(booking.ticketToken, {
           errorCorrectionLevel: 'M',
           margin: 2,
           width: 220,
         })
         : null,
-    })));
+      };
+    }));
     sendJson(response, 200, withCodes);
+  });
+  router.get('/api/public/tickets/:token', async (_request, response, params) => {
+    const ticket = await getPublicTicketService(repository, params.token);
+    const ticketToken = signTicketToken(ticket.ticketCode, undefined, 0);
+    const ticketQr = await QRCode.toDataURL(ticketToken, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 220,
+    });
+    sendJson(response, 200, { ...ticket, ticketQr }, {
+      'cache-control': 'no-store',
+    });
+  });
+  router.add('POST', '/api/bookings/:reference/tickets/:ticketId/share-link', async (
+    request,
+    response,
+    params,
+  ) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const result = await createTicketShareLinkService(
+      repository,
+      user.id,
+      params.reference,
+      params.ticketId,
+    );
+    sendJson(response, 200, result, { 'cache-control': 'no-store' });
   });
   router.get('/api/bookings/:reference', async (request, response, params) => {
     const user = requireRole(requireUser(request), 'attendee');
     sendJson(response, 200, await getBookingService(repository, user.id, params.reference));
+  });
+  router.get('/api/bookings/:reference/tickets/:ticketId/pdf', async (
+    request,
+    response,
+    params,
+  ) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const ticket = await getTicketPdfService(
+      repository,
+      user.id,
+      params.reference,
+      params.ticketId,
+    );
+    const qrCode = await QRCode.toBuffer(
+      signTicketToken(ticket.ticketCode, undefined, 0),
+      { errorCorrectionLevel: 'M', width: 320, margin: 2 },
+    );
+    const pdf = await createTicketPdf(ticket, qrCode);
+    response.writeHead(200, {
+      'content-type': 'application/pdf',
+      'content-length': pdf.length,
+      'content-disposition': `attachment; filename="ticket-${ticket.ticketCode}.pdf"`,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    response.end(pdf);
+  });
+  router.add('PATCH', '/api/bookings/:reference/tickets/:ticketId', async (
+    request,
+    response,
+    params,
+    body,
+  ) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const ticket = await updateTicketAttendeeService(
+      repository,
+      user.id,
+      params.reference,
+      params.ticketId,
+      body,
+    );
+    sendJson(response, 200, ticket);
+  });
+  router.add('POST', '/api/bookings/:reference/tickets/:ticketId/share-link', async (
+    request,
+    response,
+    params,
+  ) => {
+    const user = requireRole(requireUser(request), 'attendee');
+    const result = await createTicketShareLinkService(
+      repository,
+      user.id,
+      params.reference,
+      params.ticketId,
+    );
+    sendJson(response, 200, result, { 'cache-control': 'no-store' });
   });
   router.add('POST', '/api/bookings/:reference/pay', async (request, response, params, body) => {
     const user = requireRole(requireUser(request), 'attendee');
@@ -399,10 +501,15 @@ async function serveStatic(request, response, publicRoot, pathname) {
     return;
   }
 
-  response.writeHead(200, {
+  const headers = {
     'content-type': MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
     'content-length': fileStats.size,
-  });
+  };
+  if (pathname === '/shared-ticket.html') {
+    headers['cache-control'] = 'no-store';
+    headers['referrer-policy'] = 'no-referrer';
+  }
+  response.writeHead(200, headers);
   if (request.method === 'HEAD') {
     response.end();
   } else {

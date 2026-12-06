@@ -1,5 +1,6 @@
 import { createDatabase } from "../db/connection.js";
 import { DomainError } from "../domain/errors.js";
+import { newId, newReference } from "../domain/ids.js";
 import {
   SQL,
   applyBookingToStore,
@@ -14,6 +15,9 @@ import {
   notificationFromRow,
   shouldReleaseSeatsOnSave,
   tierParams,
+  ticketAttendeeHistoryFromRow,
+  ticketFromRow,
+  ticketStatusForBooking,
   userFromRow,
   waitlistEntryParams,
   waitlistOfferParams,
@@ -156,6 +160,15 @@ export class SQLiteRepository {
       this.#database
         .prepare(SQL.UPSERT_BOOKING)
         .run(...bookingParams(booking));
+      this.#ensureTicketRows(booking);
+      const ticketStatus = ticketStatusForBooking(booking.status);
+      if (ticketStatus === "paid") {
+        this.#database.prepare(SQL.UPDATE_PENDING_TICKETS)
+          .run(ticketStatus, booking.reference);
+      } else if (["cancelled", "refunded"].includes(ticketStatus)) {
+        this.#database.prepare(SQL.UPDATE_ACTIVE_TICKETS)
+          .run(ticketStatus, booking.reference);
+      }
       this.#database.exec("COMMIT");
     } catch (error) {
       this.#database.exec("ROLLBACK");
@@ -166,6 +179,173 @@ export class SQLiteRepository {
       isNewBooking,
       releasesSeats,
     });
+  }
+
+  #ensureTicketRows(booking) {
+    const ticketStatus = ticketStatusForBooking(booking.status);
+    const positions = new Set(
+      this.#database.prepare(SQL.TICKETS_FOR_BOOKING)
+        .all(booking.reference).map((row) => row.position),
+    );
+    for (let position = 1; position <= booking.quantity; position += 1) {
+      if (positions.has(position)) continue;
+      let inserted = false;
+      for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
+        const result = this.#database.prepare(SQL.INSERT_TICKET).run(
+          newId(),
+          booking.reference,
+          position,
+          newReference(),
+          ticketStatus,
+        );
+        inserted = result.changes === 1;
+      }
+      if (!inserted) {
+        throw new Error(`Could not create ticket ${position} for booking ${booking.reference}`);
+      }
+    }
+  }
+
+  async ensureTicketsForBooking(booking) {
+    this.#database.exec("BEGIN");
+    try {
+      this.#ensureTicketRows(booking);
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  async getTicketsForBooking(reference) {
+    return this.#database.prepare(SQL.TICKETS_FOR_BOOKING)
+      .all(reference).map(ticketFromRow);
+  }
+
+  async getTicketById(id) {
+    return ticketFromRow(this.#database.prepare(SQL.TICKET_BY_ID).get(id));
+  }
+
+  async getTicketByCode(code) {
+    return ticketFromRow(this.#database.prepare(SQL.TICKET_BY_CODE).get(code));
+  }
+
+  async getOrCreateTicketShareToken(id, bookingReference, candidateToken) {
+    this.#database.exec("BEGIN");
+    try {
+      this.#database.prepare(SQL.SET_TICKET_SHARE_TOKEN)
+        .run(candidateToken, id, bookingReference);
+      const row = this.#database.prepare(SQL.TICKET_SHARE_TOKEN)
+        .get(id, bookingReference);
+      this.#database.exec("COMMIT");
+      return row?.share_token;
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  async getTicketByShareToken(token) {
+    const row = this.#database.prepare(SQL.PUBLIC_TICKET_BY_SHARE_TOKEN).get(token);
+    if (!row) return undefined;
+    return {
+      ...ticketFromRow(row),
+      eventTitle: row.event_title,
+      eventDate: row.event_date ?? undefined,
+      eventVenue: row.event_venue ?? undefined,
+      tierName: row.tier_name,
+    };
+  }
+
+  async updateTicketAttendeeDetails(id, bookingReference, details, changedBy, changedAt) {
+    this.#database.exec("BEGIN");
+    try {
+      const currentRow = this.#database.prepare(SQL.TICKET_BY_ID).get(id);
+      const current = ticketFromRow(currentRow);
+      if (
+        !current
+        || current.bookingReference !== bookingReference
+        || !["pending", "paid"].includes(current.status)
+        || current.checkedInAt
+      ) {
+        this.#database.exec("COMMIT");
+        return false;
+      }
+      if (
+        current.attendeeName === details.attendeeName
+        && current.attendeeEmail === details.attendeeEmail
+        && current.attendeePhone === details.attendeePhone
+      ) {
+        this.#database.exec("COMMIT");
+        return true;
+      }
+      const result = this.#database.prepare(SQL.UPDATE_TICKET_ATTENDEE)
+        .run(
+          details.attendeeName ?? null,
+          details.attendeeEmail ?? null,
+          details.attendeePhone ?? null,
+          id,
+          bookingReference,
+        );
+      if (result.changes !== 1) {
+        this.#database.exec("COMMIT");
+        return false;
+      }
+      this.#database.prepare(SQL.INSERT_TICKET_ATTENDEE_HISTORY).run(
+        newId(),
+        id,
+        changedBy,
+        current.attendeeName ?? null,
+        current.attendeeEmail ?? null,
+        current.attendeePhone ?? null,
+        details.attendeeName ?? null,
+        details.attendeeEmail ?? null,
+        details.attendeePhone ?? null,
+        changedAt,
+      );
+      this.#database.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  async getTicketAttendeeHistory(ticketId) {
+    return this.#database.prepare(SQL.TICKET_ATTENDEE_HISTORY)
+      .all(ticketId).map(ticketAttendeeHistoryFromRow);
+  }
+
+  async checkInTicket(id, checkedInAt, checkedInBy) {
+    this.#database.exec("BEGIN");
+    try {
+      const result = this.#database.prepare(SQL.CHECK_IN_TICKET)
+        .run(checkedInAt, checkedInBy ?? null, id);
+      const row = this.#database.prepare(SQL.TICKET_CHECKED_IN_AT).get(id);
+      const ticket = this.#database.prepare(SQL.TICKET_BY_ID).get(id);
+      if (result.changes === 1 && ticket) {
+        const completed = this.#database.prepare(SQL.MARK_BOOKING_CHECKED_IN)
+          .run(
+            checkedInAt,
+            checkedInBy ?? null,
+            ticket.booking_reference,
+            ticket.booking_reference,
+          );
+        if (completed.changes === 1) {
+          const booking = this.#store.bookingsByReference.get(ticket.booking_reference);
+          if (booking) {
+            booking.status = "checked_in";
+            booking.checkedInAt = checkedInAt;
+            if (checkedInBy) booking.checkedInBy = checkedInBy;
+          }
+        }
+      }
+      this.#database.exec("COMMIT");
+      return { checkedIn: result.changes === 1, checkedInAt: row?.checked_in_at };
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   async cancelBookingQuantity(reference, quantity, options) {
@@ -195,6 +375,13 @@ export class SQLiteRepository {
         this.#database.exec("ROLLBACK");
         return false;
       }
+      this.#ensureTicketRows({
+        reference,
+        quantity: current.quantity,
+        status: current.status,
+      });
+      this.#database.prepare(SQL.CANCEL_BOOKING_TICKETS)
+        .run(options.finalStatus, reference, quantity);
       const seatUpdate = this.#database
         .prepare(SQL.RELEASE_SEATS)
         .run(quantity, current.tier_id, quantity);
